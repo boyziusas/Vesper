@@ -54,7 +54,19 @@ public struct StreamDiscovery: Sendable {
 
     private static func combined(_ results: [ProviderResult?]) -> StreamResults {
         let completed = results.compactMap { $0 }
-        return StreamResults(options: completed.flatMap(\.options), failures: completed.compactMap(\.failure))
-            .playable()
+        return StreamResults(
+            options: completed.flatMap(\.options).filter(isShown),
+            failures: completed.compactMap(\.failure)
+        ).playable()
+    }
+
+    /// StreamHub aggregates many providers; only Cinejoy and Nebula are shown from it,
+    /// everywhere a source list appears. Other add-ons are untouched.
+    private static func isShown(_ option: StreamOption) -> Bool {
+        guard option.addonName.localizedCaseInsensitiveContains("streamhub") else { return true }
+        let text = [option.source.name, option.source.title, option.source.description]
+            .compactMap { $0 }.joined(separator: "\n")
+        return text.localizedCaseInsensitiveContains("cinejoy")
+            || text.localizedCaseInsensitiveContains("nebula")
     }
 }

@@ -146,6 +146,47 @@ extension StreamPickerView {
         }
     }
 
+    /// Plays the best-quality StreamHub source from the provider chosen in Settings.
+    /// Waits until every add-on has answered, so a 2160p arriving late still wins over a
+    /// 1080p that came first, unless a 2160p is already here. Once per video, and never
+    /// over a resume.
+    func autoPickStreamHub() {
+        let pick = store.streamHubAutoPick
+        guard pick != .off, intent == .playback, resuming == nil, !resumed,
+            playbackRequest == nil, autoPickedVideoID != video.id
+        else { return }
+        let candidates = foundOptions.filter { option in
+            guard option.addonName.localizedCaseInsensitiveContains("streamhub")
+            else { return false }
+            let text = [option.source.name, option.source.title, option.source.description]
+                .compactMap { $0 }.joined(separator: "\n")
+            return text.localizedCaseInsensitiveContains(pick.rawValue)
+        }
+        guard let best = candidates.max(by: { Self.quality(of: $0) < Self.quality(of: $1) })
+        else { return }
+        guard !model.searching || Self.quality(of: best) >= 2160 else { return }
+        autoPickedVideoID = video.id
+        play(best)
+    }
+
+    /// Vertical resolution named in a source, from "2160p" or "3840x1740", for ranking.
+    private static func quality(of option: StreamOption) -> Int {
+        let text = [option.source.name, option.source.title, option.source.description]
+            .compactMap { $0 }.joined(separator: "\n")
+        var best = 0
+        for pattern in [#"(\d{3,4})p\b"#, #"\d{3,4}x(\d{3,4})"#] {
+            guard let regex = try? NSRegularExpression(pattern: pattern) else { continue }
+            for match in regex.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let range = Range(match.range(at: 1), in: text),
+                    let value = Int(text[range])
+                {
+                    best = max(best, value)
+                }
+            }
+        }
+        return best
+    }
+
     func stopResuming() {
         resuming = nil
         guard resumed else { return }

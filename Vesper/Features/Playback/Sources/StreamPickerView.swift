@@ -54,6 +54,7 @@ struct StreamPickerView: View {
         get { launchStatus.active }
         nonmutating set { launchStatus.active = newValue }
     }
+    @State var autoPickedVideoID: String?
     @State var playbackRequest: PlaybackRequest?
     @State var playbackOption: StreamOption?
     @State var downloadRouter = DownloadPlaybackRouter()
@@ -215,6 +216,8 @@ struct StreamPickerView: View {
             .toolbar { ToolbarItem(placement: .topBarTrailing) { Button(role: .close) { dismiss() } } }
             .onChange(of: video.id, initial: true) { _, _ in lookForLastSource() }
             .onChange(of: resumeProgress) { _, _ in resumeIfFound() }
+            .onChange(of: foundOptions.map(\.id)) { _, _ in autoPickStreamHub() }
+            .onChange(of: model.searching) { _, _ in autoPickStreamHub() }
             .onChange(of: error ?? usenet.error) { _, failure in
                 if let failure { report(failure) }
             }

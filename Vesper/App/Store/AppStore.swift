@@ -158,6 +158,11 @@ final class AppStore {
         didSet { AppPreferenceStorage.saveShowSkipIntro(showSkipIntro) }
     }
 
+    /// The StreamHub provider picked automatically when sources arrive, if any.
+    var streamHubAutoPick: StreamHubAutoPick {
+        didSet { AppPreferenceStorage.saveStreamHubAutoPick(streamHubAutoPick) }
+    }
+
     /// Whether resuming a video goes straight to the source it was last played from.
     var remembersSource: Bool {
         didSet { AppPreferenceStorage.saveRemembersSource(remembersSource) }
@@ -282,6 +287,7 @@ final class AppStore {
         let showAllExternalPlayers = AppPreferenceStorage.showAllExternalPlayers()
         self.showAllExternalPlayers = showAllExternalPlayers
         showSkipIntro = AppPreferenceStorage.showSkipIntro()
+        streamHubAutoPick = AppPreferenceStorage.streamHubAutoPick()
         showContinueWatching = AppPreferenceStorage.showContinueWatching()
         playerGestures = AppPreferenceStorage.gestures()
         remembersSource = AppPreferenceStorage.remembersSource()

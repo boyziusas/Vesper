@@ -25,6 +25,19 @@ enum PlaybackLanguagePreferences {
     }
 }
 
+/// Which StreamHub provider is picked automatically when sources arrive, if any.
+enum StreamHubAutoPick: String, CaseIterable {
+    case off, cinejoy, nebula
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .cinejoy: "Cinejoy"
+        case .nebula: "Nebula"
+        }
+    }
+}
+
 enum AppPreferenceStorage {
     private static var defaults: UserDefaults { .standard }
 
@@ -42,6 +55,14 @@ enum AppPreferenceStorage {
 
     static func saveShowAllExternalPlayers(_ visible: Bool) {
         defaults.set(visible, forKey: "showAllExternalPlayers")
+    }
+
+    static func streamHubAutoPick() -> StreamHubAutoPick {
+        defaults.string(forKey: "streamHubAutoPick").flatMap(StreamHubAutoPick.init) ?? .off
+    }
+
+    static func saveStreamHubAutoPick(_ pick: StreamHubAutoPick) {
+        defaults.set(pick.rawValue, forKey: "streamHubAutoPick")
     }
 
     static func showSkipIntro() -> Bool {

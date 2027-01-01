@@ -17,6 +17,9 @@ struct VideoPlayerSettingsView: View {
                 SettingsToggle(
                     "Skip Intro and Recap", detail: "Show a button to skip them",
                     isOn: $store.showSkipIntro)
+                Picker("Auto-pick from StreamHub", selection: $store.streamHubAutoPick) {
+                    ForEach(StreamHubAutoPick.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
             }
             Section {
                 Picker("Streaming Cache", selection: $store.streamingCache) {
