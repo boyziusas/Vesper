@@ -8,6 +8,7 @@ import VesperCore
     let canFetchSubtitles: Bool
     let hasSubtitleKey: Bool
     let fetchSubtitles: () -> Void
+    let addSubtitleFile: () -> Void
     let openIn: (VideoPlayer) -> Void
     /// Called after a choice, to keep the controls up.
     let changed: () -> Void
@@ -45,19 +46,28 @@ import VesperCore
                         controller.selectSubtitle(track.id)
                     }
                 })
-        let airPlaySubtitles = UIMenu(
-            title: "AirPlay Subtitles", image: UIImage(systemName: "airplay.video"),
-            options: .singleSelection,
+        let subtitleSync = UIMenu(
+            title: "Subtitle Sync",
+            subtitle: controller.subtitleOffset == 0
+                ? nil : String(format: "%+.1f s", controller.subtitleOffset),
+            image: UIImage(systemName: "timer"),
             children: [
-                choice("Native", selected: !controller.airPlaySubtitleFallback) {
+                choice("Earlier 0.5 s", selected: false) {
                     Haptics.play(.selection)
-                    controller.setAirPlaySubtitleFallback(false)
+                    controller.shiftSubtitles(by: -0.5)
                 },
-                choice("Mirrored (Fallback)", selected: controller.airPlaySubtitleFallback) {
+                choice("Later 0.5 s", selected: false) {
                     Haptics.play(.selection)
-                    controller.setAirPlaySubtitleFallback(true)
+                    controller.shiftSubtitles(by: 0.5)
+                },
+                choice("Reset", selected: controller.subtitleOffset == 0) {
+                    Haptics.play(.selection)
+                    controller.shiftSubtitles(by: -controller.subtitleOffset)
                 },
             ])
+        let ownSubtitleFile = UIAction(
+            title: "Add Subtitle File…", image: UIImage(systemName: "folder")
+        ) { _ in addSubtitleFile() }
         let onlineSubtitles = UIAction(
             title: "Fetch Subtitles", subtitle: hasSubtitleKey ? nil : "Add a SubDL key in Settings",
             image: UIImage(systemName: "magnifyingglass"),
@@ -74,7 +84,8 @@ import VesperCore
             speed, audio,
             UIMenu(
                 title: "Subtitles", image: UIImage(systemName: "captions.bubble"),
-                children: subtitles.children + [airPlaySubtitles, onlineSubtitles]), otherPlayers,
+                children: subtitles.children + [subtitleSync, ownSubtitleFile, onlineSubtitles]),
+            otherPlayers,
         ])
     }
 

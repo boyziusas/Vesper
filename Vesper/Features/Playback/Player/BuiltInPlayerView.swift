@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import VesperCore
 
 /// The player's screen. This file holds what it keeps track of and what it reacts to; the rest is in:
@@ -19,6 +20,7 @@ struct BuiltInPlayerView: View {
     let closePlayer: (NextEpisodeNote?) -> Void
     let choosePlayer: (VideoPlayer) -> Void
     @State var showingSubDL = false
+    @State var choosingSubtitleFile = false
     @State var controller: AetherPlaybackController
     @State var controlsVisible = true
     @State var applicationActive = UIApplication.shared.applicationState == .active
@@ -103,6 +105,34 @@ struct BuiltInPlayerView: View {
                         controller.addSubtitle(url: url, name: result.name, language: result.language)
                     }
                 }
+            }
+            .fileImporter(
+                isPresented: $choosingSubtitleFile,
+                allowedContentTypes: [.plainText, .data]
+            ) { result in
+                guard case .success(let url) = result else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                guard let data = try? Data(contentsOf: url) else { return }
+                // Same decoding as a fetched subtitle: UTF-8 first, then Windows-1257 so
+                // Lithuanian letters survive, then CP1252. Written back as UTF-8 and added
+                // through the same path, so it gets the WebVTT rendition for AirPlay too.
+                let text = String(data: data, encoding: .utf8)
+                    ?? String(
+                        data: data,
+                        encoding: String.Encoding(
+                            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                                CFStringEncoding(CFStringEncodings.windowsBalticRim.rawValue))))
+                    ?? String(data: data, encoding: .windowsCP1252)
+                guard let text, text.contains("-->") else { return }
+                let ext = url.pathExtension.lowercased() == "vtt" ? "vtt" : "srt"
+                let copy = FileManager.default.temporaryDirectory
+                    .appendingPathComponent(UUID().uuidString).appendingPathExtension(ext)
+                guard (try? text.write(to: copy, atomically: true, encoding: .utf8)) != nil
+                else { return }
+                controller.addSubtitle(
+                    url: copy, name: url.deletingPathExtension().lastPathComponent,
+                    language: "")
             }
             .sheet(isPresented: $showingDescription) {
                 AboutDescriptionView(

@@ -99,7 +99,9 @@ extension BuiltInPlayerView {
             controller: controller, players: players,
             canFetchSubtitles: request.subtitleMedia != nil && !request.isLive,
             hasSubtitleKey: request.canSearchSubtitles,
-            fetchSubtitles: { showingSubDL = true }, openIn: switchPlayer, changed: revealControls)
+            fetchSubtitles: { showingSubDL = true },
+            addSubtitleFile: { choosingSubtitleFile = true },
+            openIn: switchPlayer, changed: revealControls)
     }
 
     // MARK: - Sections

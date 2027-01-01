@@ -72,11 +72,10 @@ final class AetherPlaybackController {
     /// track is selected, not when AirPlay starts: a receiver that joins with the legible
     /// selection already active shows it, where a selection made mid-cast can be ignored.
     @ObservationIgnored private var nativeSubtitleRendering = false
-    /// Fallback for a receiver that ignores the legible rendition: Screen Mirroring sends this
-    /// screen, overlay subtitles included, instead of handing the stream to the receiver. Kept
-    /// between sessions for the television that needs it.
-    private(set) var airPlaySubtitleFallback =
-        UserDefaults.standard.bool(forKey: "vesper.airPlaySubtitleFallback")
+    /// How far the selected external subtitles have been shifted, in seconds. Positive shows
+    /// them later. Applied by rewriting the subtitle file's timestamps, so the shift holds
+    /// on this screen and on an AirPlay receiver alike.
+    private(set) var subtitleOffset: Double = 0
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var audioWatcher: AudioSessionWatcher?
     @ObservationIgnored private var externalPlaybackObservation: NSKeyValueObservation?
@@ -507,19 +506,46 @@ final class AetherPlaybackController {
         }
     }
 
-    func setAirPlaySubtitleFallback(_ fallback: Bool) {
-        guard fallback != airPlaySubtitleFallback else { return }
-        airPlaySubtitleFallback = fallback
-        UserDefaults.standard.set(fallback, forKey: "vesper.airPlaySubtitleFallback")
-        // External playback itself stays allowed either way: turning it off left the receiver
-        // with an audio route, artwork and no picture. Mirroring only has to keep the video on
-        // this screen while the external screen is active, overlay subtitles and all.
-        if let player = engine?.currentAVPlayer {
-            player.allowsExternalPlayback = true
-            player.usesExternalPlaybackWhileExternalScreenIsActive = !fallback
+    /// Shifts the selected external subtitles earlier or later by rewriting their file's
+    /// timestamps and loading again where playback stands, so the correction reaches the
+    /// overlay here and the WebVTT rendition on an AirPlay receiver at the same time.
+    /// Embedded tracks have no file to rewrite and are left alone.
+    func shiftSubtitles(by delta: Double) {
+        guard delta != 0, loaded, !isLive, !stopped,
+            let external = externalSubtitles.last,
+            let text = try? String(contentsOf: external.url, encoding: .utf8)
+        else { return }
+        let shifted = Self.shiftedTimestamps(in: text, by: delta)
+        guard shifted != text,
+            (try? shifted.write(to: external.url, atomically: true, encoding: .utf8)) != nil
+        else { return }
+        subtitleOffset += delta
+        load(at: timeline.elapsed)
+    }
+
+    /// Moves every SRT/WebVTT cue time in `text` by `delta` seconds, never before zero.
+    private static func shiftedTimestamps(in text: String, by delta: Double) -> String {
+        let pattern = #"(\d{1,2}):(\d{2}):(\d{2})([,.])(\d{3})"#
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return text }
+        var result = text
+        let matches = regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches.reversed() {
+            func group(_ index: Int) -> String {
+                guard let range = Range(match.range(at: index), in: text) else { return "" }
+                return String(text[range])
+            }
+            let seconds = Double(group(1))! * 3600 + Double(group(2))! * 60
+                + Double(group(3))! + Double(group(5))! / 1000
+            let moved = max(0, seconds + delta)
+            let whole = Int(moved)
+            let stamp = String(
+                format: "%02d:%02d:%02d%@%03d", whole / 3600, (whole / 60) % 60, whole % 60,
+                group(4), Int((moved - Double(whole)) * 1000))
+            if let range = Range(match.range, in: result) {
+                result.replaceSubrange(range, with: stamp)
+            }
         }
-        updateNativeSubtitleRendering()
-        synchronize()
+        return result
     }
 
     func selectSubtitle(_ id: Int32) {
@@ -599,7 +625,7 @@ final class AetherPlaybackController {
             return
         }
         player.allowsExternalPlayback = true
-        player.usesExternalPlaybackWhileExternalScreenIsActive = !airPlaySubtitleFallback
+        player.usesExternalPlaybackWhileExternalScreenIsActive = true
         externalPlaybackObservation = player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
             Task { @MainActor in self?.updateExternalScreen() }
         }
@@ -608,13 +634,12 @@ final class AetherPlaybackController {
 
     /// Hands the selected subtitles to AVPlayer's WebVTT rendition from the moment they are
     /// selected, so the legible selection is already active when Picture in Picture or an
-    /// AirPlay receiver joins, and takes them back for this screen's overlay only in the
-    /// mirrored fallback. The overlay stands down while the rendition is drawn, in
-    /// `synchronizePicture`, so they are never drawn twice.
+    /// AirPlay receiver joins. There is no mirrored fallback switch: toggling it broke the
+    /// native selection mid-cast, and reselecting the track was the only way back. The
+    /// overlay stands down while the rendition is drawn, in `synchronizePicture`, so they
+    /// are never drawn twice.
     private func updateNativeSubtitleRendering() {
-        let wanted =
-            !stopped && !airPlaySubtitleFallback
-            && engine?.activeSubtitleTrackIndex != nil
+        let wanted = !stopped && engine?.activeSubtitleTrackIndex != nil
         guard wanted != nativeSubtitleRendering else { return }
         nativeSubtitleRendering = wanted
         engine?.setNativeSubtitleRendering(wanted)
