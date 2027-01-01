@@ -179,8 +179,7 @@ public actor SubDLClient {
             ? try SubDLArchive.subtitle(from: download, season: subtitle.season, episode: subtitle.episode)
             : download
         guard !data.isEmpty,
-            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16)
-                ?? String(data: data, encoding: .windowsCP1252),
+            let text = Self.decode(data, language: subtitle.language),
             text.contains("-->") || text.contains("[Events]")
         else { throw SubDLError.archive }
         let ext =
@@ -193,6 +192,39 @@ public actor SubDLClient {
         try Task.checkCancellation()
         try Data(text.utf8).write(to: url, options: .atomic)
         return url
+    }
+
+    /// Subtitle text as UTF-8, whatever encoding it arrived in. Lithuanian, Latvian and Estonian
+    /// files are often Windows-1257, whose ąčęėįšųūž bytes decode to the wrong letters as
+    /// Windows-1252, so the language picks the legacy encoding when the file is not UTF-8.
+    static func decode(_ data: Data, language: String) -> String? {
+        if data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff]) {
+            return String(data: data, encoding: .utf16)
+        }
+        let body = data.starts(with: [0xef, 0xbb, 0xbf]) ? data.dropFirst(3) : data[...]
+        if let text = String(data: Data(body), encoding: .utf8), !text.contains("\0") {
+            return text
+        }
+        // UTF-16 without a byte order mark is mostly NUL bytes on one side.
+        let zeros = data.prefix(512).enumerated().filter { $0.element == 0 }
+        if zeros.count > 32 {
+            let littleEndian = zeros.filter { $0.offset % 2 == 1 }.count > zeros.count / 2
+            if let text = String(
+                data: data, encoding: littleEndian ? .utf16LittleEndian : .utf16BigEndian)
+            {
+                return text
+            }
+        }
+        let baltic = ["lt", "lv", "et", "lithuanian", "latvian", "estonian"]
+            .contains(language.lowercased().prefix(2).description)
+            || ["lithuanian", "latvian", "estonian"].contains(language.lowercased())
+        if baltic {
+            let windows1257 = String.Encoding(
+                rawValue: CFStringConvertEncodingToNSStringEncoding(
+                    CFStringEncoding(CFStringEncodings.windowsBalticRim.rawValue)))
+            if let text = String(data: data, encoding: windows1257) { return text }
+        }
+        return String(data: data, encoding: .windowsCP1252)
     }
 
     private func fetch(_ url: URL, limit: Int) async throws -> Data {

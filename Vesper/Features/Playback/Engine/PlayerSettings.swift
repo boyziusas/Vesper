@@ -45,6 +45,19 @@ import VesperCore
                         controller.selectSubtitle(track.id)
                     }
                 })
+        let airPlaySubtitles = UIMenu(
+            title: "AirPlay Subtitles", image: UIImage(systemName: "airplay.video"),
+            options: .singleSelection,
+            children: [
+                choice("Native", selected: !controller.airPlaySubtitleFallback) {
+                    Haptics.play(.selection)
+                    controller.setAirPlaySubtitleFallback(false)
+                },
+                choice("Mirrored (Fallback)", selected: controller.airPlaySubtitleFallback) {
+                    Haptics.play(.selection)
+                    controller.setAirPlaySubtitleFallback(true)
+                },
+            ])
         let onlineSubtitles = UIAction(
             title: "Fetch Subtitles", subtitle: hasSubtitleKey ? nil : "Add a SubDL key in Settings",
             image: UIImage(systemName: "magnifyingglass"),
@@ -61,7 +74,7 @@ import VesperCore
             speed, audio,
             UIMenu(
                 title: "Subtitles", image: UIImage(systemName: "captions.bubble"),
-                children: subtitles.children + [onlineSubtitles]), otherPlayers,
+                children: subtitles.children + [airPlaySubtitles, onlineSubtitles]), otherPlayers,
         ])
     }
 

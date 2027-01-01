@@ -71,6 +71,11 @@ final class AetherPlaybackController {
     /// The picture is in a Picture in Picture window or on an AirPlay receiver, where this screen's
     /// overlay cannot draw, so AVPlayer renders the selected track's WebVTT rendition there.
     @ObservationIgnored private var nativeSubtitleRendering = false
+    /// Fallback for a receiver that ignores the legible rendition: external playback is turned
+    /// off, so AirPlay mirrors this screen instead and the overlay subtitles are part of the
+    /// mirrored picture. Kept between sessions for the television that needs it.
+    private(set) var airPlaySubtitleFallback =
+        UserDefaults.standard.bool(forKey: "vesper.airPlaySubtitleFallback")
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var audioWatcher: AudioSessionWatcher?
     @ObservationIgnored private var externalPlaybackObservation: NSKeyValueObservation?
@@ -498,6 +503,17 @@ final class AetherPlaybackController {
         }
     }
 
+    func setAirPlaySubtitleFallback(_ fallback: Bool) {
+        guard fallback != airPlaySubtitleFallback else { return }
+        airPlaySubtitleFallback = fallback
+        UserDefaults.standard.set(fallback, forKey: "vesper.airPlaySubtitleFallback")
+        // Turning external playback off ends a cast already running; the video returns here and
+        // Screen Mirroring from Control Centre sends this screen, subtitles included, instead.
+        engine?.currentAVPlayer?.allowsExternalPlayback = !fallback
+        updateNativeSubtitleRendering()
+        synchronize()
+    }
+
     func selectSubtitle(_ id: Int32) {
         guard id == -1 || subtitleTracks.contains(where: { $0.id == id }), !stopped else { return }
         if id == -1 {
@@ -574,7 +590,7 @@ final class AetherPlaybackController {
             updateExternalScreen()
             return
         }
-        player.allowsExternalPlayback = true
+        player.allowsExternalPlayback = !airPlaySubtitleFallback
         externalPlaybackObservation = player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
             Task { @MainActor in self?.updateExternalScreen() }
         }
@@ -586,7 +602,9 @@ final class AetherPlaybackController {
     /// overlay when it returns, so they are never drawn twice. A display connected by cable keeps
     /// the overlay, which already fills that screen.
     private func updateNativeSubtitleRendering() {
-        let wanted = !stopped && (airPlayActive || pictureInPictureState.isPresented)
+        let wanted =
+            !stopped && !airPlaySubtitleFallback
+            && (airPlayActive || pictureInPictureState.isPresented)
         guard wanted != nativeSubtitleRendering else { return }
         nativeSubtitleRendering = wanted
         engine?.setNativeSubtitleRendering(wanted)
