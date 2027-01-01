@@ -95,6 +95,7 @@ struct BuiltInPlayerView: View {
     var body: some View {
         reactions(to: screen)
             .task(id: request.id) { await loadNextEpisode() }
+            .task(id: request.id) { await autoFetchOpenSubtitles() }
             .task(id: request.id) { await loadTitle() }
             .task(id: introLookupID) { await loadIntro() }
             .task(id: controller.isBuffering && !controller.hasEnded) { await noteWaiting() }
@@ -152,6 +153,28 @@ struct BuiltInPlayerView: View {
                 controller.stop()
                 adjustments.restoreBrightness()
             }
+    }
+
+    /// With auto-fetch on, OpenSubtitles v3 subtitles in the chosen language are fetched
+    /// and turned on for every video, without opening the Subtitles menu. Turning them
+    /// off afterwards is the usual Subtitles menu; the setting stops it for good.
+    private func autoFetchOpenSubtitles() async {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: "openSubtitlesAutoFetch") as? Bool ?? true,
+            !request.isLive, let media = request.subtitleMedia
+        else { return }
+        let language =
+            defaults.string(forKey: "openSubtitlesLanguage")
+            ?? PlaybackLanguagePreferences.subtitleSearch
+        let client = OpenSubtitlesClient()
+        guard
+            let found = try? await client.search(
+                media: media, videoID: request.subtitleVideoID, language: language),
+            let first = found.first,
+            let url = try? await client.download(first),
+            !Task.isCancelled
+        else { return }
+        controller.addSubtitle(url: url, name: first.name, language: first.language)
     }
 
     private var screen: some View {

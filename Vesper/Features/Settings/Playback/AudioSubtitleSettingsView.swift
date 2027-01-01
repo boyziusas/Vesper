@@ -5,6 +5,9 @@ struct AudioSubtitleSettingsView: View {
     @Environment(AppStore.self) private var store
     @AppStorage(PlaybackLanguagePreferences.audioKey) private var audio = ""
     @AppStorage(PlaybackLanguagePreferences.subtitlesKey) private var subtitles = ""
+    @AppStorage("openSubtitlesAutoFetch") private var autoFetch = true
+    @AppStorage("openSubtitlesLanguage") private var openSubtitlesLanguage =
+        PlaybackLanguagePreferences.subtitleSearch
 
     var body: some View {
         Form {
@@ -17,8 +20,11 @@ struct AudioSubtitleSettingsView: View {
                 Text("Used whenever a video includes them.")
             }
             Section {
-                SettingsRow(
-                    title: "OpenSubtitles v3", symbol: "captions.bubble", value: "On")
+                SettingsToggle(
+                    "OpenSubtitles v3 Auto-fetch",
+                    detail: "Fetch and turn on subtitles for every video",
+                    isOn: $autoFetch)
+                LanguagePicker("OpenSubtitles v3 Language", selection: $openSubtitlesLanguage)
                 NavigationLink {
                     SubDLSettingsView()
                 } label: {
