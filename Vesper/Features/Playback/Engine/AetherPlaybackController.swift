@@ -547,10 +547,12 @@ final class AetherPlaybackController {
         }
     }
 
-    /// Selects an embedded text track as the sync reference and, once enough of its cue
-    /// starts have been seen, applies the offset they agree on. Conservative on purpose:
-    /// at least 25 reference cues, most of them matching, and a peak well clear of the
-    /// runner-up, or nothing is changed at all.
+    /// Smart auto-align: selects an embedded text track as the sync reference, preferring
+    /// a transcribed track because its timing comes from the speech itself, and once
+    /// enough of its cue starts have been seen applies the offset they agree on, seconds
+    /// either way. Still conservative: enough cues, most of them matching, and a peak
+    /// well clear of the runner-up, or nothing is changed at all. After a correction it
+    /// checks once more, so a remaining fraction is caught too.
     private func updateAutoSync(_ engine: AetherEngine) {
         guard autoSyncPending, !stopped else { return }
         if let deadline = autoSyncDeadline, Date() > deadline {
@@ -560,9 +562,12 @@ final class AetherPlaybackController {
         }
         if !engine.isSecondarySubtitleActive {
             let bitmap: Set<String> = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]
-            guard let reference = engine.subtitleTracks.first(where: {
+            let embedded = engine.subtitleTracks.filter {
                 !$0.isExternal && !bitmap.contains($0.codec) && !$0.isForced
-            }) else {
+            }
+            guard let reference = embedded.first(where: {
+                $0.name.localizedCaseInsensitiveContains("transcri")
+            }) ?? embedded.first else {
                 autoSyncPending = false
                 return
             }
@@ -573,11 +578,11 @@ final class AetherPlaybackController {
             autoSyncReferenceStarts.insert(Int((cue.startTime * 10).rounded()))
         }
         let reference = autoSyncReferenceStarts.map { Double($0) / 10 }.sorted()
-        guard reference.count >= 25 else { return }
+        guard reference.count >= 15 else { return }
         let external = Set(autoSyncExternalStarts.map { Int(($0 * 10).rounded()) })
         var best: (offset: Double, score: Int) = (0, 0)
         var runnerUp = 0
-        for step in stride(from: -200, through: 200, by: 1) {
+        for step in stride(from: -300, through: 300, by: 1) {
             var score = 0
             for start in autoSyncReferenceStarts {
                 // A match within 0.3 s either way counts: cue starts differ a little
@@ -593,11 +598,17 @@ final class AetherPlaybackController {
                 runnerUp = max(runnerUp, score)
             }
         }
-        guard best.score >= reference.count * 3 / 5, best.score >= runnerUp * 2 else { return }
-        autoSyncPending = false
+        guard best.score >= reference.count / 2, best.score * 2 >= runnerUp * 3 else { return }
         engine.clearSecondarySubtitle()
         // Already in sync: leave the file and playback exactly as they are.
-        guard abs(best.offset) >= 0.4 else { return }
+        guard abs(best.offset) >= 0.3 else {
+            autoSyncPending = false
+            return
+        }
+        // Correct, then verify once against fresh reference cues.
+        autoSyncExternalStarts = autoSyncExternalStarts.map { max(0, $0 + best.offset) }
+        autoSyncReferenceStarts = []
+        autoSyncDeadline = Date().addingTimeInterval(240)
         shiftSubtitles(by: best.offset)
     }
 
