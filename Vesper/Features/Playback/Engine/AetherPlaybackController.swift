@@ -643,6 +643,10 @@ final class AetherPlaybackController {
             engine?.selectSubtitleTrack(index: Int(id))
             picks.subtitles = engine?.subtitleTracks.first { $0.id == Int(id) }.map { .track(Self.pick($0)) }
         }
+        // A hand-picked embedded track (a stream's own "Transcribed" legible track, say)
+        // never passes through a reload, so without this the native rendition was never
+        // asked for: the phone overlay showed it and the AirPlay receiver never did.
+        updateNativeSubtitleRendering()
         synchronize()
     }
 
