@@ -497,10 +497,13 @@ final class AetherPlaybackController {
         picks.subtitles = .track(Self.pick(track))
         synchronize()
         // A track added after load is overlay-only: it has no WebVTT rendition, so Picture in
-        // Picture and AirPlay would show nothing. Reopening the session where it stands registers
-        // it before the rendition table is built, keeping the position, the pick and playback.
-        if loaded, !isLive, engine.sessionReloadRefusal == nil {
-            load(at: timeline.elapsed, restoring: true)
+        // Picture and AirPlay would show nothing. Loading again where it stands declares it in
+        // the load options, so it is registered before the rendition table is built, and the
+        // pick is reselected by name and language. A session reload was tried first and could
+        // fail outright on some streams (reloadFailed), killing playback that was already
+        // playing; a fresh load is the same path that opened the stream in the first place.
+        if loaded, !isLive {
+            load(at: timeline.elapsed)
         }
     }
 
