@@ -90,8 +90,10 @@ final class NativePictureInPicture: NSObject {
                 && !owner.hasEnded && owner.error == nil,
             externalPlayback: owner.externalPlaybackActive)
         {
-        case .keepPlaying: return
-        case .pause: owner.pauseForBackground()
+        case .keepPlaying, .pause:
+            // Playback keeps running in the background until the user stops it, with or
+            // without AirPlay and with or without a Picture in Picture window.
+            return
         case .waitForSystem:
             guard backgroundTask == nil else { return }
             // Allow AVKit's willStart callback to arrive before pausing a declined handoff.
@@ -99,11 +101,8 @@ final class NativePictureInPicture: NSObject {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard !Task.isCancelled, let self else { return }
                 self.backgroundTask = nil
-                if self.policy.graceExpired(), UIApplication.shared.applicationState == .background,
-                    self.owner?.externalPlaybackActive != true
-                {
-                    self.owner?.pauseForBackground()
-                }
+                // No Picture in Picture window came up; playback still keeps running.
+                _ = self.policy.graceExpired()
             }
         }
     }
@@ -232,13 +231,19 @@ extension NativePictureInPicture: @MainActor AVPictureInPictureControllerDelegat
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
         guard self.controller === controller else { return }
-        owner?.setPictureInPicture(false)
+        // In the background the pipeline stays marked active, or the engine would let it go
+        // and playback would stop on its own; the foreground clears it on return.
+        if UIApplication.shared.applicationState != .background {
+            owner?.setPictureInPicture(false)
+        }
         let shouldPause = policy.stopped()
         completeRestoration(false)
         if invalidating {
             finishInvalidation()
         } else if let owner {
-            if shouldPause, UIApplication.shared.applicationState == .background { owner.pause() }
+            // Closing the Picture in Picture window does not stop playback either; it
+            // carries on in the background until the user stops it.
+            _ = shouldPause
             configure(owner: owner)
         }
     }
@@ -253,8 +258,6 @@ extension NativePictureInPicture: @MainActor AVPictureInPictureControllerDelegat
         policy.reset()
         if invalidating {
             finishInvalidation()
-        } else if UIApplication.shared.applicationState == .background {
-            owner?.pauseForBackground()
         }
     }
 

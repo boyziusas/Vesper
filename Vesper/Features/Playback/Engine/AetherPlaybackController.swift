@@ -651,11 +651,15 @@ final class AetherPlaybackController {
         guard !stopped else { return }
         synchronize()
         reportProgress(force: true)
+        // Keeps the engine pipeline alive off screen, so playback runs in the background
+        // until the user stops it, with or without AirPlay or Picture in Picture.
+        engine?.pictureInPictureActive = true
         pictureInPicture.enteredBackground()
     }
 
     func enteredForeground() {
         guard !stopped else { return }
+        if pictureInPictureState == .inactive { engine?.pictureInPictureActive = false }
         pictureInPicture.enteredForeground()
         // A video left paused in the background has its picture released by the engine after a short
         // while, to spare the system's decoders. It's rebuilt now, still paused, so the picture,
@@ -947,15 +951,9 @@ final class AetherPlaybackController {
             let resumes = resumesAfterInterruption && shouldResume
             resumesAfterInterruption = false
             guard resumes, !isPlaying else { return }
-            // Off screen, with no window of its own, it would be heard and not seen. It goes on once Vesper
-            // is back.
-            if UIApplication.shared.applicationState == .background, pictureInPictureState == .inactive,
-                !externalPlaybackActive
-            {
-                resumesOnReturn = true
-            } else {
-                togglePlayback()
-            }
+            // Background playback is the point: an interruption ending resumes it where it
+            // was, on screen or off, until the user stops it.
+            togglePlayback()
         case .outputRemoved:
             pause()
         case .routeChanged:
