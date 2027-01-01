@@ -1,0 +1,88 @@
+name: Vesper unsigned IPA
+run-name: Vesper 0.8.1 (117) unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [vesper-subtitle-fix]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vesper-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode 27.2
+        shell: bash
+        run: |
+          set -euo pipefail
+          XCODE_APP="$(ls -d /Applications/Xcode_27.2*.app /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1)"
+          test -n "$XCODE_APP"
+          echo "DEVELOPER_DIR=$XCODE_APP/Contents/Developer" >> "$GITHUB_ENV"
+          export DEVELOPER_DIR="$XCODE_APP/Contents/Developer"
+          xcodebuild -version
+          echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          sudo xcodebuild -license accept >/dev/null 2>&1 || true
+          sudo xcodebuild -runFirstLaunch >/dev/null 2>&1 || true
+
+      - name: Build unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash Scripts/BuildIPA.sh
+          test -s xtool/Vesper.ipa
+          cp xtool/Vesper.ipa Vesper_0.8.1_117_Unsigned.ipa
+          shasum -a 256 Vesper_0.8.1_117_Unsigned.ipa | tee Vesper_0.8.1_117_Unsigned.sha256
+
+      - name: Verify IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - Vesper_0.8.1_117_Unsigned.ipa <<'PY'
+          import plistlib, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              assert archive.testzip() is None, "IPA CRC failure"
+              names = archive.namelist()
+              info = plistlib.loads(archive.read("Payload/Vesper.app/Info.plist"))
+              assert info["CFBundleIdentifier"] == "app.vesper", info
+              assert info["CFBundleShortVersionString"] == "0.8.1", info
+              assert str(info["CFBundleVersion"]) == "117", info
+              min_os = str(info.get("MinimumOSVersion", ""))
+              assert min_os.startswith("27"), f"MinimumOSVersion {min_os!r} != 27.x"
+              assert not any(n.endswith("embedded.mobileprovision") for n in names), "provisioning profile present"
+              widget = plistlib.loads(archive.read("Payload/Vesper.app/PlugIns/VesperWidgets.appex/Info.plist"))
+              assert widget["CFBundleShortVersionString"] == "0.8.1", widget
+              assert str(widget["CFBundleVersion"]) == "117", widget
+          print("IPA verified: app.vesper 0.8.1 (117), minOS 27, no provisioning profile")
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vesper_0.8.1_117_Unsigned
+          path: |
+            Vesper_0.8.1_117_Unsigned.ipa
+            Vesper_0.8.1_117_Unsigned.sha256
+          if-no-files-found: error
+
+      - name: Publish release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="vesper-0.8.1-117"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" Vesper_0.8.1_117_Unsigned.ipa Vesper_0.8.1_117_Unsigned.sha256 --clobber
+          else
+            gh release create "$TAG" Vesper_0.8.1_117_Unsigned.ipa Vesper_0.8.1_117_Unsigned.sha256 \
+              --title "Vesper 0.8.1 (117) unsigned" \
+              --notes "Unsigned IPA built by GitHub Actions (bash Scripts/BuildIPA.sh, Xcode 27). External subtitle fix: phone overlay on remote-bypass streams, native WebVTT renditions for Picture in Picture and AirPlay. No TMDB key included; add your own in setup. Sign/install with AltStore or Feather; device and AirPlay TV test still required."
+          fi
