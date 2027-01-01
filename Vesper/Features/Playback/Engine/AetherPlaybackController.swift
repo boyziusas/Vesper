@@ -68,12 +68,13 @@ final class AetherPlaybackController {
     /// Downloaded subtitles as load-time tracks, so a reopened session declares them again and they
     /// join the native WebVTT renditions instead of staying overlay-only.
     @ObservationIgnored private var externalSubtitles: [ExternalSubtitleTrack] = []
-    /// The picture is in a Picture in Picture window or on an AirPlay receiver, where this screen's
-    /// overlay cannot draw, so AVPlayer renders the selected track's WebVTT rendition there.
+    /// AVPlayer renders the selected track's WebVTT rendition itself. Asked for as soon as a
+    /// track is selected, not when AirPlay starts: a receiver that joins with the legible
+    /// selection already active shows it, where a selection made mid-cast can be ignored.
     @ObservationIgnored private var nativeSubtitleRendering = false
-    /// Fallback for a receiver that ignores the legible rendition: external playback is turned
-    /// off, so AirPlay mirrors this screen instead and the overlay subtitles are part of the
-    /// mirrored picture. Kept between sessions for the television that needs it.
+    /// Fallback for a receiver that ignores the legible rendition: Screen Mirroring sends this
+    /// screen, overlay subtitles included, instead of handing the stream to the receiver. Kept
+    /// between sessions for the television that needs it.
     private(set) var airPlaySubtitleFallback =
         UserDefaults.standard.bool(forKey: "vesper.airPlaySubtitleFallback")
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
@@ -507,9 +508,13 @@ final class AetherPlaybackController {
         guard fallback != airPlaySubtitleFallback else { return }
         airPlaySubtitleFallback = fallback
         UserDefaults.standard.set(fallback, forKey: "vesper.airPlaySubtitleFallback")
-        // Turning external playback off ends a cast already running; the video returns here and
-        // Screen Mirroring from Control Centre sends this screen, subtitles included, instead.
-        engine?.currentAVPlayer?.allowsExternalPlayback = !fallback
+        // External playback itself stays allowed either way: turning it off left the receiver
+        // with an audio route, artwork and no picture. Mirroring only has to keep the video on
+        // this screen while the external screen is active, overlay subtitles and all.
+        if let player = engine?.currentAVPlayer {
+            player.allowsExternalPlayback = true
+            player.usesExternalPlaybackWhileExternalScreenIsActive = !fallback
+        }
         updateNativeSubtitleRendering()
         synchronize()
     }
@@ -590,21 +595,23 @@ final class AetherPlaybackController {
             updateExternalScreen()
             return
         }
-        player.allowsExternalPlayback = !airPlaySubtitleFallback
+        player.allowsExternalPlayback = true
+        player.usesExternalPlaybackWhileExternalScreenIsActive = !airPlaySubtitleFallback
         externalPlaybackObservation = player.observe(\.isExternalPlaybackActive) { [weak self] _, _ in
             Task { @MainActor in self?.updateExternalScreen() }
         }
         updateExternalScreen()
     }
 
-    /// Hands the selected subtitles to AVPlayer's WebVTT rendition while the picture is in a
-    /// Picture in Picture window or on an AirPlay receiver, and takes them back for this screen's
-    /// overlay when it returns, so they are never drawn twice. A display connected by cable keeps
-    /// the overlay, which already fills that screen.
+    /// Hands the selected subtitles to AVPlayer's WebVTT rendition from the moment they are
+    /// selected, so the legible selection is already active when Picture in Picture or an
+    /// AirPlay receiver joins, and takes them back for this screen's overlay only in the
+    /// mirrored fallback. The overlay stands down while the rendition is drawn, in
+    /// `synchronizePicture`, so they are never drawn twice.
     private func updateNativeSubtitleRendering() {
         let wanted =
             !stopped && !airPlaySubtitleFallback
-            && (airPlayActive || pictureInPictureState.isPresented)
+            && engine?.activeSubtitleTrackIndex != nil
         guard wanted != nativeSubtitleRendering else { return }
         nativeSubtitleRendering = wanted
         engine?.setNativeSubtitleRendering(wanted)
@@ -810,11 +817,19 @@ final class AetherPlaybackController {
         // On the remote-bypass route AVPlayer renders an embedded legible track itself, so the
         // overlay would draw it a second time. An external track is not in that legible group,
         // though: its cues only exist here, and dropping them left the track listed with no text.
-        let activeIsExternal =
-            engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex }?.isExternal
-            == true
+        let activeTrack = engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex }
+        let activeIsExternal = activeTrack?.isExternal == true
+        // A bitmap track has no WebVTT rendition, and the software route has no AVPlayer layer
+        // to draw one in, so both keep the overlay even while native rendering is asked for.
+        let bitmapCodecs: Set<String> = [
+            "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub",
+        ]
+        let renditionDrawn =
+            nativeSubtitleRendering && engine.videoRoute != .software
+            && engine.videoRoute != .audio
+            && !(activeTrack.map { bitmapCodecs.contains($0.codec) } ?? false)
         let cues =
-            engine.videoRoute == .remoteBypass && !activeIsExternal
+            renditionDrawn || (engine.videoRoute == .remoteBypass && !activeIsExternal)
             ? [] : engine.subtitleCues.filter { $0.startTime <= time && time < $0.endTime }
         if cues.map(\.id) != activeSubtitleCues.map(\.id) { activeSubtitleCues = cues }
         guard engine.sourceVideoHeight > 0 else { return }
