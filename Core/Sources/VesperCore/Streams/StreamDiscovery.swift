@@ -27,8 +27,10 @@ public struct StreamDiscovery: Sendable {
             $0.isEnabled && $0.manifest.supports("stream", type: type, id: videoID)
         }
         var results = [ProviderResult?](repeating: nil, count: providers.count)
+        // Eight at once: with four, one slow add-on held up every source behind it in the
+        // queue, and the first results waited on add-ons that had not even been asked yet.
         await ConcurrentWork.run(
-            providers,
+            providers, limit: 8,
             operation: { [client] addon in
                 do {
                     let sources = try await client.streams(addon, type: type, videoID: videoID)

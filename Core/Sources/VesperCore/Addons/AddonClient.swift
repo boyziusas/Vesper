@@ -8,8 +8,12 @@ public final class AddonClient: Sendable {
     private let session: URLSession
     private let ownsSession: Bool
     private let transport: HTTPTransport
+    /// Sources are asked for while someone waits on a spinner, and partial results already
+    /// show as add-ons answer, so a slow add-on gets a shorter leash here than for metadata:
+    /// it fails in about fifteen seconds instead of holding its slot for the full budget.
+    private let streamsTransport: HTTPTransport
     private let cache: ResponseCache?
-    private let limiter = RequestLimiter()
+    private let limiter = RequestLimiter(limit: 8)
     private let metadataRequests = SharedRequestPool<Data>()
 
     public init(
@@ -23,11 +27,15 @@ public final class AddonClient: Sendable {
             config.timeoutIntervalForRequest = 25
             config.timeoutIntervalForResource = 40
             config.httpCookieStorage = nil
-            config.httpMaximumConnectionsPerHost = 4
+            config.httpMaximumConnectionsPerHost = 8
             self.session = URLSession(configuration: config)
         }
         self.cache = cache
         transport = HTTPTransport(session: self.session, policy: retryPolicy, requestTimeout: 25)
+        streamsTransport = HTTPTransport(
+            session: self.session,
+            policy: RetryPolicy(attempts: 2, baseDelay: 0.3, budget: 20),
+            requestTimeout: 15)
     }
 
     deinit { if ownsSession { session.invalidateAndCancel() } }
@@ -46,7 +54,8 @@ public final class AddonClient: Sendable {
             _ = try AddonURL.http(url.absoluteString)
             var request = URLRequest(url: url)
             request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
-            let transport = transport, boundedRequest = request
+            let transport = operation == .streams ? streamsTransport : transport
+            let boundedRequest = request
             let fetch: @Sendable () async throws -> Data = { [limiter] in
                 let (data, response) = try await limiter.run {
                     try await transport.data(for: boundedRequest, operation: operation)
