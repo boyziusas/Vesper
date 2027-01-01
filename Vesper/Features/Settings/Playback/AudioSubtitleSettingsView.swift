@@ -17,6 +17,8 @@ struct AudioSubtitleSettingsView: View {
                 Text("Used whenever a video includes them.")
             }
             Section {
+                SettingsRow(
+                    title: "OpenSubtitles v3", symbol: "captions.bubble", value: "On")
                 NavigationLink {
                     SubDLSettingsView()
                 } label: {

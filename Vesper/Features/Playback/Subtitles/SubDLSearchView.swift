@@ -1,7 +1,8 @@
 import SwiftUI
 import VesperCore
 
-/// Finds subtitles for the playing video on SubDL, and gives the chosen one to the player.
+/// Finds subtitles for the playing video on SubDL or OpenSubtitles v3, and gives the
+/// chosen one to the player. OpenSubtitles v3 needs no key.
 struct SubDLSearchView: View {
     let media: MediaItem
     let videoID: String?
@@ -19,12 +20,19 @@ struct SubDLSearchView: View {
     /// One client for the sheet, so searches and downloads share its connection and the key is read
     /// from the Keychain once.
     @State private var client: SubDLClient?
+    @State private var openSubtitles = OpenSubtitlesClient()
+    @State private var provider = "opensubtitles"
 
     var body: some View {
         NavigationStack {
             SourceResultsScrollView {
                 Text(media.name).font(.title3.bold())
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 10)
+                Picker("Source", selection: $provider) {
+                    Text("OpenSubtitles v3").tag("opensubtitles")
+                    Text("SubDL").tag("subdl")
+                }
+                .pickerStyle(.segmented).disabled(selected != nil)
                 languageRow
                 if let error {
                     ErrorNotice(message: error) { attempt += 1 }
@@ -39,7 +47,9 @@ struct SubDLSearchView: View {
                         .padding(.horizontal, 2).padding(.top, 12).padding(.bottom, 4)
                     ForEach(results) { result in
                         SubtitleResultCard(
-                            result: result, isDownloading: selected?.id == result.id,
+                            result: result,
+                            provider: provider == "subdl" ? "SubDL" : "OpenSubtitles v3",
+                            isDownloading: selected?.id == result.id,
                             download: { fetch(result) },
                             showFullName: { fullName = FullName(value: result.name) }
                         )
@@ -48,9 +58,9 @@ struct SubDLSearchView: View {
                     }
                 }
             }
-            .navigationTitle("SubDL").navigationBarTitleDisplayMode(.inline)
+            .navigationTitle("Fetch Subtitles").navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(role: .close) { dismiss() } } }
-            .task(id: "\(language):\(attempt)") { await search() }
+            .task(id: "\(provider):\(language):\(attempt)") { await search() }
             .fullNameSheet($fullName)
             .onDisappear {
                 download?.cancel()
@@ -81,7 +91,10 @@ struct SubDLSearchView: View {
         results = []
         defer { if searchID == id { loading = false } }
         do {
-            let found = try await subdl().search(media: media, videoID: videoID, language: query)
+            let found =
+                provider == "subdl"
+                ? try await subdl().search(media: media, videoID: videoID, language: query)
+                : try await openSubtitles.search(media: media, videoID: videoID, language: query)
             try Task.checkCancellation()
             guard searchID == id else { return }
             results = found
@@ -109,7 +122,10 @@ struct SubDLSearchView: View {
                 download = nil
             }
             do {
-                let url = try await subdl().download(result)
+                let url =
+                    provider == "subdl"
+                    ? try await subdl().download(result)
+                    : try await openSubtitles.download(result)
                 guard !Task.isCancelled else {
                     try? FileManager.default.removeItem(at: url)
                     return
@@ -126,6 +142,7 @@ struct SubDLSearchView: View {
 
 private struct SubtitleResultCard: View {
     let result: SubDLSubtitle
+    let provider: String
     let isDownloading: Bool
     let download: () -> Void
     let showFullName: () -> Void
@@ -138,7 +155,7 @@ private struct SubtitleResultCard: View {
                     Text(result.name).font(.headline.weight(.semibold)).foregroundStyle(.primary)
                         .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                     Text(result.language).font(.subheadline).foregroundStyle(.secondary)
-                    Text("SubDL").font(.subheadline).foregroundStyle(.secondary)
+                    Text(provider).font(.subheadline).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
                 if isDownloading { ProgressView().accessibilityLabel("Downloading subtitle") }
@@ -146,7 +163,7 @@ private struct SubtitleResultCard: View {
             .modifier(SourceCardSurface())
         }
         .buttonStyle(.menuCard)
-        .accessibilityLabel([result.name, result.language, "SubDL"].joined(separator: ", "))
+        .accessibilityLabel([result.name, result.language, provider].joined(separator: ", "))
         .accessibilityHint("Downloads and selects this subtitle. Long press for its full name.")
         .contextMenu {
             Button("Show Full Name", systemImage: "text.alignleft", action: showFullName)

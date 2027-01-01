@@ -50,9 +50,10 @@ import VesperCore
             title: "Add Subtitle File…", image: UIImage(systemName: "folder")
         ) { _ in addSubtitleFile() }
         let onlineSubtitles = UIAction(
-            title: "Fetch Subtitles", subtitle: hasSubtitleKey ? nil : "Add a SubDL key in Settings",
+            title: "Fetch Subtitles",
+            subtitle: hasSubtitleKey ? nil : "OpenSubtitles v3, no key needed",
             image: UIImage(systemName: "magnifyingglass"),
-            attributes: canFetchSubtitles && hasSubtitleKey ? [] : .disabled
+            attributes: canFetchSubtitles ? [] : .disabled
         ) { _ in fetchSubtitles() }
         let otherPlayers = UIMenu(
             options: .displayInline,
