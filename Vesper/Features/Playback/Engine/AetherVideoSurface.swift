@@ -18,12 +18,17 @@ struct AetherVideoSurface: View {
     }
 
     var body: some View {
+        GeometryReader { geometry in
         ZStack {
-            if let externalSurface {
-                ExternalRenderSurface(view: externalSurface)
-            } else {
-                AetherRenderSurface(controller: controller)
+            Group {
+                if let externalSurface {
+                    ExternalRenderSurface(view: externalSurface)
+                } else {
+                    AetherRenderSurface(controller: controller)
+                }
             }
+            .scaleEffect(cropScale(for: geometry.size))
+            .clipped()
             if !controller.pictureInPictureState.isPresented, showsSubtitles {
                 GeometryReader { geometry in
                     let cues = controller.activeSubtitleCues
@@ -63,6 +68,18 @@ struct AetherVideoSurface: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: controlsHeight)
             }
         }
+        }
+    }
+
+    /// Fill means crop: scale the picture until it covers the screen, cutting the overflow.
+    /// The factor is the ratio between the video's aspect and the screen's, whichever way
+    /// round they differ, and exactly 1 when fitting or when they already match.
+    private func cropScale(for size: CGSize) -> CGFloat {
+        guard controller.fillsScreen, size.width > 0, size.height > 0,
+            controller.videoAspect > 0
+        else { return 1 }
+        let screenAspect = size.width / size.height
+        return max(controller.videoAspect / screenAspect, screenAspect / controller.videoAspect)
     }
 
     private func subtitleRect(_ subtitle: SubtitleImage, size: CGSize) -> CGRect {

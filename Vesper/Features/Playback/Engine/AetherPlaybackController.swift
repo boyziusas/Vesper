@@ -376,6 +376,7 @@ final class AetherPlaybackController {
         // screen, so the standing request is made again for the session that just opened.
         nativeSubtitleRendering = false
         updateNativeSubtitleRendering()
+        engine.videoGravity = fillsScreen ? .resizeAspectFill : .resizeAspect
         loaded = true
         recovery.opened(at: target ?? position)
         watchSpace()
