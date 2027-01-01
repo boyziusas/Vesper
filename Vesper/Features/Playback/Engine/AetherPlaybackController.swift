@@ -481,13 +481,21 @@ final class AetherPlaybackController {
     }
 
     func selectAudio(_ id: Int32) {
-        guard audioTracks.contains(where: { $0.id == id }), !stopped else { return }
+        guard audioTracks.contains(where: { $0.id == id }), !stopped, id != selectedAudio
+        else { return }
         if engine?.videoRoute == .remoteBypass, systemAudio.select(id) {
             selectedAudio = id
             picks.audio = systemAudio.pick(id)
         } else {
             engine?.selectAudioTrack(index: Int(id))
             picks.audio = engine?.audioTracks.first { $0.id == Int(id) }.map(Self.pick)
+        }
+        // The engine packages the first frame with the track chosen at load, and a media
+        // selection made mid-cast may never reach an AirPlay receiver, so a pick made
+        // while playing changed nothing that could be heard. Loading again where it
+        // stands applies the pick at load, the same way a fetched subtitle is applied.
+        if loaded, !isLive {
+            load(at: timeline.elapsed)
         }
     }
 
