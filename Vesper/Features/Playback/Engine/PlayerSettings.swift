@@ -46,25 +46,6 @@ import VesperCore
                         controller.selectSubtitle(track.id)
                     }
                 })
-        let subtitleSync = UIMenu(
-            title: "Subtitle Sync",
-            subtitle: controller.subtitleOffset == 0
-                ? nil : String(format: "%+.1f s", controller.subtitleOffset),
-            image: UIImage(systemName: "timer"),
-            children: [
-                choice("Earlier 0.5 s", selected: false) {
-                    Haptics.play(.selection)
-                    controller.shiftSubtitles(by: -0.5)
-                },
-                choice("Later 0.5 s", selected: false) {
-                    Haptics.play(.selection)
-                    controller.shiftSubtitles(by: 0.5)
-                },
-                choice("Reset", selected: controller.subtitleOffset == 0) {
-                    Haptics.play(.selection)
-                    controller.shiftSubtitles(by: -controller.subtitleOffset)
-                },
-            ])
         let ownSubtitleFile = UIAction(
             title: "Add Subtitle File…", image: UIImage(systemName: "folder")
         ) { _ in addSubtitleFile() }
@@ -84,7 +65,7 @@ import VesperCore
             speed, audio,
             UIMenu(
                 title: "Subtitles", image: UIImage(systemName: "captions.bubble"),
-                children: subtitles.children + [subtitleSync, ownSubtitleFile, onlineSubtitles]),
+                children: subtitles.children + [ownSubtitleFile, onlineSubtitles]),
             otherPlayers,
         ])
     }
