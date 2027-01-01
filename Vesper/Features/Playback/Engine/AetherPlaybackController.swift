@@ -17,6 +17,10 @@ final class AetherPlaybackController {
     }
     /// Mirrors `timeline.isSeekable` so controls that only need it don't redraw on every tick.
     private(set) var isSeekable = false
+    /// The longest duration the engine has reported for this video. Over AirPlay the engine
+    /// can stop reporting one (and refuse seeking) while the receiver plays on, which used
+    /// to turn the timeline into a live stream with no seek; the known duration stands.
+    private var knownDuration: Double = 0
     private(set) var isPlaying = false
     private(set) var isBuffering = true
     /// There has been a picture to show.
@@ -889,12 +893,14 @@ final class AetherPlaybackController {
 
     private func synchronizePlayback(_ engine: AetherEngine) {
         update(\.hasEnded, to: engine.state == .ended)
+        if engine.duration > 0 { knownDuration = max(knownDuration, engine.duration) }
         update(
             \.timeline,
             to: PlaybackTimeline(
                 elapsed: engine.isSeeking ? engine.seekTarget ?? engine.currentTime : engine.currentTime,
-                duration: engine.duration,
-                isSeekable: engine.canSeek || (hasEnded && timeline.isSeekable)))
+                duration: max(engine.duration, knownDuration),
+                isSeekable: engine.canSeek || (knownDuration > 0 && !isLive)
+                    || (hasEnded && timeline.isSeekable)))
         if !engine.isSeeking { recovery.played(to: timeline.elapsed) }
         update(\.isBuffering, to: engine.isBuffering || (!engine.isSessionReady && !hasEnded))
         if !isBuffering { update(\.hasPicture, to: true) }

@@ -1,6 +1,6 @@
 workflows:
   vesper-ios27:
-    name: Vesper 0.9.1 (127) unsigned IPA
+    name: Vesper 0.9.2 (128) unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 60
     environment:
@@ -13,25 +13,25 @@ workflows:
           echo "iPhoneOS SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
           bash Scripts/BuildIPA.sh
           test -s xtool/Vesper.ipa
-          cp xtool/Vesper.ipa Vesper_0.9.1_127_Unsigned.ipa
-          shasum -a 256 Vesper_0.9.1_127_Unsigned.ipa | tee Vesper_0.9.1_127_Unsigned.sha256
+          cp xtool/Vesper.ipa Vesper_0.9.2_128_Unsigned.ipa
+          shasum -a 256 Vesper_0.9.2_128_Unsigned.ipa | tee Vesper_0.9.2_128_Unsigned.sha256
       - name: Verify IPA
         script: |
           set -euo pipefail
-          python3 - Vesper_0.9.1_127_Unsigned.ipa <<'PY'
+          python3 - Vesper_0.9.2_128_Unsigned.ipa <<'PY'
           import plistlib, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
               assert archive.testzip() is None, "IPA CRC failure"
               names = archive.namelist()
               info = plistlib.loads(archive.read("Payload/Vesper.app/Info.plist"))
               assert info["CFBundleIdentifier"] == "app.vesper", info
-              assert info["CFBundleShortVersionString"] == "0.9.1", info
-              assert str(info["CFBundleVersion"]) == "127", info
+              assert info["CFBundleShortVersionString"] == "0.9.2", info
+              assert str(info["CFBundleVersion"]) == "128", info
               min_os = str(info.get("MinimumOSVersion", ""))
               assert min_os.startswith("27"), f"MinimumOSVersion {min_os!r} != 27.x"
               assert not any(n.endswith("embedded.mobileprovision") for n in names), "provisioning profile present"
-          print("IPA verified: app.vesper 0.9.1 (127), minOS 27, no provisioning profile")
+          print("IPA verified: app.vesper 0.9.2 (128), minOS 27, no provisioning profile")
           PY
     artifacts:
-      - Vesper_0.9.1_127_Unsigned.ipa
-      - Vesper_0.9.1_127_Unsigned.sha256
+      - Vesper_0.9.2_128_Unsigned.ipa
+      - Vesper_0.9.2_128_Unsigned.sha256
