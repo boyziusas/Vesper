@@ -65,6 +65,12 @@ final class AetherPlaybackController {
     private var clock: TimeInterval { ProcessInfo.processInfo.systemUptime }
     /// Subtitle files to delete once the video closes.
     @ObservationIgnored private var downloadedSubtitles: [URL] = []
+    /// Downloaded subtitles as load-time tracks, so a reopened session declares them again and they
+    /// join the native WebVTT renditions instead of staying overlay-only.
+    @ObservationIgnored private var externalSubtitles: [ExternalSubtitleTrack] = []
+    /// The picture is in a Picture in Picture window or on an AirPlay receiver, where this screen's
+    /// overlay cannot draw, so AVPlayer renders the selected track's WebVTT rendition there.
+    @ObservationIgnored private var nativeSubtitleRendering = false
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var audioWatcher: AudioSessionWatcher?
     @ObservationIgnored private var externalPlaybackObservation: NSKeyValueObservation?
@@ -286,6 +292,12 @@ final class AetherPlaybackController {
         if !isLive { options.probesize = Self.probeBytes }
         options.preferredAudioLanguages = picks.audioLanguages
         options.preferredSubtitleLanguages = picks.subtitleLanguages
+        // Without this the engine prepares no legible rendition at all, so subtitles cannot reach
+        // Picture in Picture or an AirPlay receiver, where the overlay on this screen cannot draw.
+        // The engine converts each text track (SRT included) to a WebVTT rendition and selects it
+        // in the legible media-selection group when native rendering is asked for.
+        options.prepareNativeSubtitles = true
+        options.externalSubtitles = externalSubtitles
         return options
     }
 
@@ -352,6 +364,10 @@ final class AetherPlaybackController {
             guard !stopped else { return }
         }
         if !restoring { selectPickedTracks(in: engine) }
+        // A fresh item carries no legible selection yet, even if the picture is already off this
+        // screen, so the standing request is made again for the session that just opened.
+        nativeSubtitleRendering = false
+        updateNativeSubtitleRendering()
         loaded = true
         recovery.opened(at: target ?? position)
         watchSpace()
@@ -467,12 +483,19 @@ final class AetherPlaybackController {
             try? FileManager.default.removeItem(at: url)
             return
         }
-        let track = engine.addExternalSubtitleTrack(
-            ExternalSubtitleTrack(url: url, name: name, language: language))
+        let external = ExternalSubtitleTrack(url: url, name: name, language: language)
+        let track = engine.addExternalSubtitleTrack(external)
         downloadedSubtitles.append(url)
+        externalSubtitles.append(external)
         engine.selectSubtitleTrack(index: track.id)
         picks.subtitles = .track(Self.pick(track))
         synchronize()
+        // A track added after load is overlay-only: it has no WebVTT rendition, so Picture in
+        // Picture and AirPlay would show nothing. Reopening the session where it stands registers
+        // it before the rendition table is built, keeping the position, the pick and playback.
+        if loaded, !isLive, engine.sessionReloadRefusal == nil {
+            load(at: timeline.elapsed, restoring: true)
+        }
     }
 
     func selectSubtitle(_ id: Int32) {
@@ -558,8 +581,20 @@ final class AetherPlaybackController {
         updateExternalScreen()
     }
 
+    /// Hands the selected subtitles to AVPlayer's WebVTT rendition while the picture is in a
+    /// Picture in Picture window or on an AirPlay receiver, and takes them back for this screen's
+    /// overlay when it returns, so they are never drawn twice. A display connected by cable keeps
+    /// the overlay, which already fills that screen.
+    private func updateNativeSubtitleRendering() {
+        let wanted = !stopped && (airPlayActive || pictureInPictureState.isPresented)
+        guard wanted != nativeSubtitleRendering else { return }
+        nativeSubtitleRendering = wanted
+        engine?.setNativeSubtitleRendering(wanted)
+    }
+
     /// Names the screen now showing the video, from the audio route that goes with it.
     private func updateExternalScreen() {
+        updateNativeSubtitleRendering()
         guard !stopped, externalPlaybackActive else {
             if externalScreen != nil { externalScreen = nil }
             return
@@ -664,6 +699,9 @@ final class AetherPlaybackController {
         let lease = audioSessionLease
         let subtitles = downloadedSubtitles
         downloadedSubtitles.removeAll()
+        // Their files go with the engine, so a retry must not declare tracks that no longer exist.
+        externalSubtitles.removeAll()
+        nativeSubtitleRendering = false
         self.engine = nil
         audioSessionLease = nil
         pictureInPicture.invalidate {
@@ -691,6 +729,7 @@ final class AetherPlaybackController {
         synchronizePlayback(engine)
         synchronizeTracks(engine)
         synchronizePicture(engine)
+        updateNativeSubtitleRendering()
         if hasEnded {
             wantsPlayback = false
             isBoosting = false
@@ -750,8 +789,14 @@ final class AetherPlaybackController {
 
     private func synchronizePicture(_ engine: AetherEngine) {
         let time = engine.sourceTime
+        // On the remote-bypass route AVPlayer renders an embedded legible track itself, so the
+        // overlay would draw it a second time. An external track is not in that legible group,
+        // though: its cues only exist here, and dropping them left the track listed with no text.
+        let activeIsExternal =
+            engine.subtitleTracks.first { $0.id == engine.activeSubtitleTrackIndex }?.isExternal
+            == true
         let cues =
-            engine.videoRoute == .remoteBypass
+            engine.videoRoute == .remoteBypass && !activeIsExternal
             ? [] : engine.subtitleCues.filter { $0.startTime <= time && time < $0.endTime }
         if cues.map(\.id) != activeSubtitleCues.map(\.id) { activeSubtitleCues = cues }
         guard engine.sourceVideoHeight > 0 else { return }

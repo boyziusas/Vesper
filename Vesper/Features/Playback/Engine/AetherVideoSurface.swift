@@ -27,7 +27,10 @@ struct AetherVideoSurface: View {
             if !controller.pictureInPictureState.isPresented, showsSubtitles {
                 GeometryReader { geometry in
                     let cues = controller.activeSubtitleCues
-                    let text = cues.compactMap(\.text).joined(separator: "\n")
+                    let text = cues.compactMap(\.text)
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                        .joined(separator: "\n")
                     ForEach(cues) { cue in
                         if case .image(let subtitle) = cue.body {
                             let rect = subtitleRect(subtitle, size: geometry.size)
