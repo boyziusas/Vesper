@@ -89,6 +89,7 @@ struct BuiltInPlayerView: View {
                 mediaInfo: PlaybackMediaInfo(
                     title: request.title, subtitle: request.subtitle, artworkURL: request.artworkURL),
                 media: request.subtitleMedia,
+                subtitleVideoID: request.subtitleVideoID,
                 reopen: request.reopen,
                 onProgress: request.onProgress, onScrobble: request.onScrobble,
                 restorePresentation: restorePresentation))

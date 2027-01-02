@@ -1,6 +1,7 @@
 import AVFoundation
 import AetherEngine
 import Combine
+import Foundation
 import Observation
 import UIKit
 import VesperCore
@@ -59,6 +60,9 @@ final class AetherPlaybackController {
     @ObservationIgnored private let mediaInfo: PlaybackMediaInfo?
     /// The movie or show, to keep what is picked here for its next episode.
     @ObservationIgnored private let media: MediaItem?
+    /// Episode identity for subtitle lookup (series video id), for the auto-sync
+    /// timing reference fetched when the stream has no embedded track to align to.
+    @ObservationIgnored private let subtitleVideoID: String?
     @ObservationIgnored private var picks: PlaybackPicks {
         didSet { picks.keep(for: media) }
     }
@@ -86,6 +90,15 @@ final class AetherPlaybackController {
     @ObservationIgnored private var autoSyncReferenceStarts: Set<Int> = []
     @ObservationIgnored private var autoSyncPending = false
     @ObservationIgnored private var autoSyncDeadline: Date?
+    /// Corrections applied for the current file; capped so a pathological correlation
+    /// cannot reload playback over and over.
+    @ObservationIgnored private var autoSyncCorrections = 0
+    /// Language of the external subtitles being aligned, so a fetched timing reference
+    /// is never the same file in the same language (which would trivially agree).
+    @ObservationIgnored private var autoSyncLanguage = ""
+    @ObservationIgnored private var autoSyncReferenceTask: Task<Void, Never>?
+    @ObservationIgnored private var autoSyncReferenceTried = false
+    @ObservationIgnored private var autoSyncGeneration = 0
     @ObservationIgnored private var subscriptions = Set<AnyCancellable>()
     @ObservationIgnored private var audioWatcher: AudioSessionWatcher?
     @ObservationIgnored private var externalPlaybackObservation: NSKeyValueObservation?
@@ -126,6 +139,7 @@ final class AetherPlaybackController {
     init(
         url: URL, resumeSeconds: Double = 0, isLive: Bool = false, expectedDuration: Double = 0,
         mediaInfo: PlaybackMediaInfo? = nil, media: MediaItem? = nil,
+        subtitleVideoID: String? = nil,
         reopen: (@MainActor () async throws -> URL)? = nil,
         onProgress: (@MainActor (PlaybackProgressUpdate) -> Void)? = nil,
         onScrobble: (@MainActor (TraktScrobbleEvent) -> Void)? = nil,
@@ -136,6 +150,7 @@ final class AetherPlaybackController {
         self.isLive = isLive
         self.mediaInfo = mediaInfo
         self.media = media
+        self.subtitleVideoID = subtitleVideoID
         let picks = PlaybackPicks.kept(for: media)
         self.picks = picks
         speed = picks.speed
@@ -543,9 +558,18 @@ final class AetherPlaybackController {
         // pick is reselected by name and language. A session reload was tried first and could
         // fail outright on some streams (reloadFailed), killing playback that was already
         // playing; a fresh load is the same path that opened the stream in the first place.
-        // Arm automatic sync against an embedded reference track, if the stream has one.
-        // Its cue starts are collected as secondary while playback runs and correlated with
-        // this file's cue starts; a clear offset is applied by itself, with no manual step.
+        // Arm automatic sync. First choice of reference is an embedded track, whose cue
+        // starts are collected as secondary while playback runs and correlated with this
+        // file's cue starts. With no embedded track, a reference subtitle for the same
+        // title is fetched from OpenSubtitles in another language and correlated the same
+        // way. Either way a clear offset is applied by itself, with no manual step, and
+        // the subtitles are never simply left as they are for want of a reference.
+        autoSyncGeneration += 1
+        autoSyncReferenceTask?.cancel()
+        autoSyncReferenceTask = nil
+        autoSyncReferenceTried = false
+        autoSyncCorrections = 0
+        autoSyncLanguage = language
         if let text = try? String(contentsOf: url, encoding: .utf8) {
             autoSyncExternalStarts = Self.cueStarts(in: text)
             autoSyncReferenceStarts = []
@@ -557,19 +581,21 @@ final class AetherPlaybackController {
         }
     }
 
-    /// Cue start times from SRT/WebVTT text, in seconds.
+    /// Cue start times from SRT/WebVTT text, in seconds. Hours are optional in WebVTT.
     private static func cueStarts(in text: String) -> [Double] {
-        let pattern = #"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->"#
+        let pattern = #"(?:(\d{1,2}):)?(\d{1,2}):(\d{2})[,.](\d{3})\s*-->"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         return regex.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap {
             match in
             func group(_ index: Int) -> Double? {
-                guard let range = Range(match.range(at: index), in: text) else { return nil }
+                guard match.range(at: index).location != NSNotFound,
+                    let range = Range(match.range(at: index), in: text)
+                else { return nil }
                 return Double(text[range])
             }
-            guard let h = group(1), let m = group(2), let s = group(3), let ms = group(4)
+            guard let m = group(2), let s = group(3), let ms = group(4)
             else { return nil }
-            return h * 3600 + m * 60 + s + ms / 1000
+            return (group(1) ?? 0) * 3600 + m * 60 + s + ms / 1000
         }
     }
 
@@ -579,14 +605,24 @@ final class AetherPlaybackController {
     /// either way. Still conservative: enough cues, most of them matching, and a peak
     /// well clear of the runner-up, or nothing is changed at all. After a correction it
     /// checks once more, so a remaining fraction is caught too.
+    ///
+    /// A stream with no embedded text track is not left unaligned: a reference subtitle
+    /// for the same title is fetched from OpenSubtitles in another language and used as
+    /// the timing reference instead (`fetchAutoSyncReference`). The same fallback runs if
+    /// an embedded reference never produces a clear correlation before the deadline.
     private func updateAutoSync(_ engine: AetherEngine) {
         guard autoSyncPending, !stopped else { return }
         if let deadline = autoSyncDeadline, Date() > deadline {
-            autoSyncPending = false
             engine.clearSecondarySubtitle()
+            if !autoSyncReferenceTried {
+                startAutoSyncReferenceFetch()
+            } else {
+                autoSyncPending = false
+            }
             return
         }
         if !engine.isSecondarySubtitleActive {
+            if autoSyncReferenceTask != nil { return }
             let bitmap: Set<String> = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"]
             let embedded = engine.subtitleTracks.filter {
                 !$0.isExternal && !bitmap.contains($0.codec) && !$0.isForced
@@ -594,7 +630,12 @@ final class AetherPlaybackController {
             guard let reference = embedded.first(where: {
                 $0.name.localizedCaseInsensitiveContains("transcri")
             }) ?? embedded.first else {
-                autoSyncPending = false
+                // No embedded reference at all: fetch one instead of giving up.
+                if !autoSyncReferenceTried {
+                    startAutoSyncReferenceFetch()
+                } else {
+                    autoSyncPending = false
+                }
                 return
             }
             engine.selectSecondarySubtitleTrack(index: reference.id)
@@ -603,19 +644,32 @@ final class AetherPlaybackController {
         for cue in engine.secondarySubtitleCues {
             autoSyncReferenceStarts.insert(Int((cue.startTime * 10).rounded()))
         }
-        let reference = autoSyncReferenceStarts.map { Double($0) / 10 }.sorted()
-        guard reference.count >= 15 else { return }
-        let external = Set(autoSyncExternalStarts.map { Int(($0 * 10).rounded()) })
+        guard autoSyncReferenceStarts.count >= 15,
+            let offset = Self.correlatedOffset(
+                referenceStarts: autoSyncReferenceStarts,
+                externalStarts: autoSyncExternalStarts)
+        else { return }
+        engine.clearSecondarySubtitle()
+        applyAutoSyncOffset(offset, verifyAgain: true)
+    }
+
+    /// The offset reference cue starts agree on, or nil when they do not agree clearly
+    /// enough to move subtitles by it: at least half of them matching within 0.3 s at
+    /// that offset (cue starts differ a little between translations even when the sync
+    /// is right), and the peak well clear of any runner-up more than a second away.
+    /// Starts are in tenths of a second for the reference, seconds for the external file.
+    private static func correlatedOffset(
+        referenceStarts: Set<Int>, externalStarts: [Double]
+    ) -> Double? {
+        guard referenceStarts.count >= 15, !externalStarts.isEmpty else { return nil }
+        let external = Set(externalStarts.map { Int(($0 * 10).rounded()) })
         var best: (offset: Double, score: Int) = (0, 0)
         var runnerUp = 0
         for step in stride(from: -300, through: 300, by: 1) {
             var score = 0
-            for start in autoSyncReferenceStarts {
-                // A match within 0.3 s either way counts: cue starts differ a little
-                // between translations even when the sync is right.
-                if (-3...3).contains(where: { external.contains(start - step + $0) }) {
-                    score += 1
-                }
+            for start in referenceStarts
+            where (-3...3).contains(where: { external.contains(start - step + $0) }) {
+                score += 1
             }
             if score > best.score {
                 if abs(Double(step) / 10 - best.offset) > 1 { runnerUp = max(runnerUp, best.score) }
@@ -624,18 +678,94 @@ final class AetherPlaybackController {
                 runnerUp = max(runnerUp, score)
             }
         }
-        guard best.score >= reference.count / 2, best.score * 2 >= runnerUp * 3 else { return }
-        engine.clearSecondarySubtitle()
-        // Already in sync: leave the file and playback exactly as they are.
-        guard abs(best.offset) >= 0.3 else {
+        guard best.score >= referenceStarts.count / 2, best.score * 2 >= runnerUp * 3
+        else { return nil }
+        return best.offset
+    }
+
+    /// Applies a correlated offset. Already in sync leaves the file and playback exactly
+    /// as they are. Otherwise the file is shifted and, for an embedded reference, checked
+    /// once more against fresh cues; corrections are capped so playback cannot reload in
+    /// a loop.
+    private func applyAutoSyncOffset(_ offset: Double, verifyAgain: Bool) {
+        guard abs(offset) >= 0.3, autoSyncCorrections < 2 else {
             autoSyncPending = false
             return
         }
-        // Correct, then verify once against fresh reference cues.
-        autoSyncExternalStarts = autoSyncExternalStarts.map { max(0, $0 + best.offset) }
+        autoSyncCorrections += 1
+        autoSyncExternalStarts = autoSyncExternalStarts.map { max(0, $0 + offset) }
         autoSyncReferenceStarts = []
+        if verifyAgain {
+            autoSyncDeadline = Date().addingTimeInterval(240)
+        } else {
+            autoSyncPending = false
+        }
+        shiftSubtitles(by: offset)
+    }
+
+    /// Fetches a timing reference from OpenSubtitles: the same title/episode in another
+    /// language, English first, purely for its cue starts. The person's subtitles are
+    /// never replaced; the reference file is deleted once parsed. A reference that does
+    /// not correlate clearly (a different release can segment cues differently) falls
+    /// through to the next result, then the next language, before giving up silently —
+    /// only when no reference exists anywhere are the subtitles left as they are.
+    private func startAutoSyncReferenceFetch() {
+        guard !autoSyncReferenceTried, autoSyncReferenceTask == nil, !stopped,
+            let media
+        else {
+            autoSyncPending = false
+            return
+        }
+        autoSyncReferenceTried = true
         autoSyncDeadline = Date().addingTimeInterval(240)
-        shiftSubtitles(by: best.offset)
+        let generation = autoSyncGeneration
+        let videoID = subtitleVideoID
+        let selected = String(autoSyncLanguage.lowercased().prefix(2))
+        var languages = ["en", "ru"]
+        if let preferred = UserDefaults.standard.string(forKey: "openSubtitlesLanguage") {
+            languages.append(String(preferred.lowercased().prefix(2)))
+        }
+        languages.append("lt")
+        languages = languages.filter { !$0.isEmpty && $0 != selected }
+        var seen = Set<String>()
+        languages = languages.filter { seen.insert($0).inserted }
+        let externalStarts = autoSyncExternalStarts
+        autoSyncReferenceTask = Task { [weak self] in
+            let client = OpenSubtitlesClient()
+            var downloads = 0
+            for language in languages {
+                guard !Task.isCancelled else { return }
+                guard
+                    let found = try? await client.search(
+                        media: media, videoID: videoID, language: language)
+                else { continue }
+                for candidate in found.prefix(2) {
+                    guard !Task.isCancelled, downloads < 4 else { break }
+                    downloads += 1
+                    guard let url = try? await client.download(candidate) else { continue }
+                    let text = try? String(contentsOf: url, encoding: .utf8)
+                    try? FileManager.default.removeItem(at: url)
+                    guard let text else { continue }
+                    let referenceStarts = Set(
+                        Self.cueStarts(in: text).map { Int(($0 * 10).rounded()) })
+                    guard
+                        let offset = Self.correlatedOffset(
+                            referenceStarts: referenceStarts, externalStarts: externalStarts)
+                    else { continue }
+                    guard let self, !self.stopped, self.autoSyncPending,
+                        self.autoSyncGeneration == generation
+                    else { return }
+                    self.autoSyncReferenceTask = nil
+                    // The whole file was correlated at once, so the offset is final;
+                    // no second verification pass is needed.
+                    self.applyAutoSyncOffset(offset, verifyAgain: false)
+                    return
+                }
+            }
+            guard let self, self.autoSyncGeneration == generation else { return }
+            self.autoSyncReferenceTask = nil
+            self.autoSyncPending = false
+        }
     }
 
     /// Shifts the selected external subtitles earlier or later by rewriting their file's
@@ -681,6 +811,18 @@ final class AetherPlaybackController {
 
     func selectSubtitle(_ id: Int32) {
         guard id == -1 || subtitleTracks.contains(where: { $0.id == id }), !stopped else { return }
+        // A hand pick supersedes automatic sync: its embedded reference track sits selected as
+        // secondary, and picking that same stream as primary (or any other) while the secondary
+        // drainer still holds it can leave the picked track decoding to nothing.
+        if autoSyncPending || engine?.isSecondarySubtitleActive == true {
+            autoSyncPending = false
+            autoSyncGeneration += 1
+            autoSyncReferenceTask?.cancel()
+            autoSyncReferenceTask = nil
+            engine?.clearSecondarySubtitle()
+        }
+        // Nothing may linger on the phone while the picture is on AirPlay.
+        if airPlayActive, !showsOnExternalDisplay { activeSubtitleCues = [] }
         if id == -1 {
             engine?.clearSubtitle()
             picks.subtitles = .off
@@ -691,8 +833,17 @@ final class AetherPlaybackController {
         // A hand-picked embedded track (a stream's own "Transcribed" legible track, say)
         // never passes through a reload, so without this the native rendition was never
         // asked for: the phone overlay showed it and the AirPlay receiver never did.
+        // Force the request even if it was already standing: the standing flag here can
+        // outlive the engine session it was made on, and then nothing re-asks.
+        nativeSubtitleRendering = false
         updateNativeSubtitleRendering()
         synchronize()
+        // A legible selection made mid-cast may never reach an AirPlay receiver, the same
+        // way an audio pick mid-cast changed nothing that could be heard. Loading again
+        // where it stands applies the pick at load, before the receiver joins the item.
+        if airPlayActive, !showsOnExternalDisplay, loaded, !isLive, id != -1 {
+            load(at: timeline.elapsed)
+        }
     }
 
     /// Removes a fetched or added subtitle track for good: its file is deleted and the stream
@@ -718,6 +869,9 @@ final class AetherPlaybackController {
         try? FileManager.default.removeItem(at: removed.url)
         if wasSyncTarget, autoSyncPending {
             autoSyncPending = false
+            autoSyncGeneration += 1
+            autoSyncReferenceTask?.cancel()
+            autoSyncReferenceTask = nil
             engine.clearSecondarySubtitle()
         }
         if wasSelected {
@@ -835,9 +989,18 @@ final class AetherPlaybackController {
 
     /// Names the screen now showing the video, from the audio route that goes with it.
     private func updateExternalScreen() {
+        // The picture just left this screen (or came back): no cue may stay frozen on the
+        // phone, and the rendition request is made again for the receiver that just joined.
+        // A cable display keeps the overlay cues, drawn on that screen instead of this one.
+        if airPlayActive, !showsOnExternalDisplay {
+            if !activeSubtitleCues.isEmpty { activeSubtitleCues = [] }
+            nativeSubtitleRendering = false
+        }
         updateNativeSubtitleRendering()
         guard !stopped, externalPlaybackActive else {
             if externalScreen != nil { externalScreen = nil }
+            // Back on the phone: repopulate the overlay with the cues due now.
+            synchronize()
             return
         }
         let output = AVAudioSession.sharedInstance().currentRoute.outputs.first {
@@ -925,6 +1088,8 @@ final class AetherPlaybackController {
         recoveryTask = nil
         seekTask?.cancel()
         seekTask = nil
+        autoSyncReferenceTask?.cancel()
+        autoSyncReferenceTask = nil
         spaceWatch?.cancel()
         spaceWatch = nil
         systemAudio.reset()
@@ -1045,15 +1210,26 @@ final class AetherPlaybackController {
         let activeIsExternal = activeTrack?.isExternal == true
         // A bitmap track has no WebVTT rendition, and the software route has no AVPlayer layer
         // to draw one in, so both keep the overlay even while native rendering is asked for.
-        let bitmapCodecs: Set<String> = [
-            "hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub",
+        // The same goes for any codec the engine does not convert to a rendition (CEA-708,
+        // unknown text codecs): asking for native rendering there is a no-op in the engine,
+        // and suppressing the overlay on that assumption left such a track — a stream's own
+        // "Translated" track, say — showing nowhere, neither here nor on a receiver.
+        let renditionCodecs: Set<String> = [
+            "subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text",
         ]
         let renditionDrawn =
             nativeSubtitleRendering && engine.videoRoute != .software
             && engine.videoRoute != .audio
-            && !(activeTrack.map { bitmapCodecs.contains($0.codec) } ?? false)
+            && (activeIsExternal
+                || (activeTrack.map { renditionCodecs.contains($0.codec) } ?? false))
+        // While the picture is on AirPlay the phone shows no subtitles at all, whatever the
+        // track: the receiver draws the rendition, and any cue left here froze on screen
+        // when tracks were toggled mid-cast. A cable display is the opposite — the cues are
+        // drawn on that screen, so they stay; only this screen's surface stands down.
+        let onAirPlay = airPlayActive && !showsOnExternalDisplay
         let cues =
-            renditionDrawn || (engine.videoRoute == .remoteBypass && !activeIsExternal)
+            onAirPlay || renditionDrawn
+            || (engine.videoRoute == .remoteBypass && !activeIsExternal)
             ? [] : engine.subtitleCues.filter { $0.startTime <= time && time < $0.endTime }
         if cues.map(\.id) != activeSubtitleCues.map(\.id) { activeSubtitleCues = cues }
         updateAutoSync(engine)

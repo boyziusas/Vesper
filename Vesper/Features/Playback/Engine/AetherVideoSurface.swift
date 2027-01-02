@@ -12,9 +12,13 @@ struct AetherVideoSurface: View {
     var subtitleBottom: CGFloat = 28
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Subtitles go wherever the picture is.
+    /// Subtitles go wherever the picture is. On this device that means only while the
+    /// picture is here: over AirPlay the receiver draws them, and a cue left on the phone
+    /// froze there when tracks were toggled mid-cast. The external screen's own surface
+    /// (cable) still draws them there.
     private var showsSubtitles: Bool {
-        externalSurface != nil || !controller.showsOnExternalDisplay
+        externalSurface != nil
+            || (!controller.showsOnExternalDisplay && controller.externalScreen == nil)
     }
 
     var body: some View {
