@@ -1,3 +1,4 @@
+import Foundation
 import VesperCore
 
 /// Asking for sources, and going straight to the one used last time.
