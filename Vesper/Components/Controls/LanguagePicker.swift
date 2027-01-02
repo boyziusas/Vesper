@@ -8,7 +8,7 @@ struct LanguagePicker: View {
 
     private static let languages = [
         "en", "ar", "fa", "es", "fr", "de", "it", "pt", "ru", "hi", "ja", "ko", "zh", "tr", "nl", "pl", "sv",
-        "da", "fi", "no", "el", "he", "id", "ms", "th", "vi", "uk", "ro", "hu", "cs",
+        "da", "fi", "no", "el", "he", "id", "ms", "th", "vi", "uk", "ro", "hu", "cs", "lt", "lv", "et",
     ]
 
     init(_ title: LocalizedStringKey, selection: Binding<String>, none: LocalizedStringKey? = nil) {
