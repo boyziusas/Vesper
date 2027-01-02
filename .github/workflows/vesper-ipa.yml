@@ -1,5 +1,5 @@
 name: Vesper unsigned IPA
-run-name: Vesper 0.9.5 (131) unsigned IPA
+run-name: Vesper 0.9.8 (134) unsigned IPA
 
 on:
   workflow_dispatch:
@@ -39,37 +39,37 @@ jobs:
           set -euo pipefail
           bash Scripts/BuildIPA.sh
           test -s xtool/Vesper.ipa
-          cp xtool/Vesper.ipa Vesper_0.9.5_131_Unsigned.ipa
-          shasum -a 256 Vesper_0.9.5_131_Unsigned.ipa | tee Vesper_0.9.5_131_Unsigned.sha256
+          cp xtool/Vesper.ipa Vesper_0.9.8_134_Unsigned.ipa
+          shasum -a 256 Vesper_0.9.8_134_Unsigned.ipa | tee Vesper_0.9.8_134_Unsigned.sha256
 
       - name: Verify IPA
         shell: bash
         run: |
           set -euo pipefail
-          python3 - Vesper_0.9.5_131_Unsigned.ipa <<'PY'
+          python3 - Vesper_0.9.8_134_Unsigned.ipa <<'PY'
           import plistlib, sys, zipfile
           with zipfile.ZipFile(sys.argv[1]) as archive:
               assert archive.testzip() is None, "IPA CRC failure"
               names = archive.namelist()
               info = plistlib.loads(archive.read("Payload/Vesper.app/Info.plist"))
               assert info["CFBundleIdentifier"] == "app.vesper", info
-              assert info["CFBundleShortVersionString"] == "0.9.5", info
-              assert str(info["CFBundleVersion"]) == "131", info
+              assert info["CFBundleShortVersionString"] == "0.9.8", info
+              assert str(info["CFBundleVersion"]) == "134", info
               min_os = str(info.get("MinimumOSVersion", ""))
               assert min_os.startswith("27"), f"MinimumOSVersion {min_os!r} != 27.x"
               assert not any(n.endswith("embedded.mobileprovision") for n in names), "provisioning profile present"
               widget = plistlib.loads(archive.read("Payload/Vesper.app/PlugIns/VesperWidgets.appex/Info.plist"))
-              assert widget["CFBundleShortVersionString"] == "0.9.5", widget
-              assert str(widget["CFBundleVersion"]) == "131", widget
-          print("IPA verified: app.vesper 0.9.5 (131), minOS 27, no provisioning profile")
+              assert widget["CFBundleShortVersionString"] == "0.9.8", widget
+              assert str(widget["CFBundleVersion"]) == "134", widget
+          print("IPA verified: app.vesper 0.9.8 (134), minOS 27, no provisioning profile")
           PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Vesper_0.9.5_131_Unsigned
+          name: Vesper_0.9.8_134_Unsigned
           path: |
-            Vesper_0.9.5_131_Unsigned.ipa
-            Vesper_0.9.5_131_Unsigned.sha256
+            Vesper_0.9.8_134_Unsigned.ipa
+            Vesper_0.9.8_134_Unsigned.sha256
           if-no-files-found: error
 
       - name: Publish release asset
@@ -78,11 +78,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          TAG="vesper-0.9.5-131"
+          TAG="vesper-0.9.8-134"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" Vesper_0.9.5_131_Unsigned.ipa Vesper_0.9.5_131_Unsigned.sha256 --clobber
+            gh release upload "$TAG" Vesper_0.9.8_134_Unsigned.ipa Vesper_0.9.8_134_Unsigned.sha256 --clobber
           else
-            gh release create "$TAG" Vesper_0.9.5_131_Unsigned.ipa Vesper_0.9.5_131_Unsigned.sha256 \
-              --title "Vesper 0.9.5 (131) unsigned" \
+            gh release create "$TAG" Vesper_0.9.8_134_Unsigned.ipa Vesper_0.9.8_134_Unsigned.sha256 \
+              --title "Vesper 0.9.8 (134) unsigned" \
               --notes "Unsigned IPA built by GitHub Actions (bash Scripts/BuildIPA.sh, Xcode 27). External subtitle fix: phone overlay on remote-bypass streams, native WebVTT renditions for Picture in Picture and AirPlay. No TMDB key included; add your own in setup. Sign/install with AltStore or Feather; device and AirPlay TV test still required."
           fi
