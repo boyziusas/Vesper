@@ -35,8 +35,8 @@ extension BuiltInPlayerView {
     }
 
     private var gesturesEnabled: Bool {
-        controller.error == nil && !scrubbing && !showingOptions && !showingSubDL && !showingDescription
-            && section == nil
+        controller.error == nil && !scrubbing && !showingOptions && !showingSubDL && !showingSubtitles
+            && !showingDescription && section == nil
             && applicationActive && controller.pictureInPictureState == .inactive
     }
 

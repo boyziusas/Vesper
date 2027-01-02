@@ -21,6 +21,8 @@ import Foundation
 struct PlaybackTrack: Identifiable, Equatable, Sendable {
     let id: Int32
     let name: String
+    /// Fetched or added from a file, rather than part of the stream: only these can be removed.
+    var isExternal = false
 }
 
 enum PlaybackSpeed {

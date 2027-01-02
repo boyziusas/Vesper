@@ -101,6 +101,7 @@ extension BuiltInPlayerView {
             hasSubtitleKey: request.canSearchSubtitles,
             fetchSubtitles: { showingSubDL = true },
             addSubtitleFile: { choosingSubtitleFile = true },
+            showSubtitles: { showingSubtitles = true },
             openIn: switchPlayer, changed: revealControls)
     }
 

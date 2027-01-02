@@ -72,6 +72,9 @@ final class AetherPlaybackController {
     /// Downloaded subtitles as load-time tracks, so a reopened session declares them again and they
     /// join the native WebVTT renditions instead of staying overlay-only.
     @ObservationIgnored private var externalSubtitles: [ExternalSubtitleTrack] = []
+    /// A removed external track is still registered in the engine until the reload without it
+    /// opens; until then the published track list is kept as shown, not copied back.
+    @ObservationIgnored private var removingExternalSubtitle = false
     /// AVPlayer renders the selected track's WebVTT rendition itself. Asked for as soon as a
     /// track is selected, not when AirPlay starts: a receiver that joins with the legible
     /// selection already active shows it, where a selection made mid-cast can be ignored.
@@ -383,6 +386,7 @@ final class AetherPlaybackController {
             guard !stopped else { return }
         }
         if !restoring { selectPickedTracks(in: engine) }
+        removingExternalSubtitle = false
         // A fresh item carries no legible selection yet, even if the picture is already off this
         // screen, so the standing request is made again for the session that just opened.
         nativeSubtitleRendering = false
@@ -691,6 +695,59 @@ final class AetherPlaybackController {
         synchronize()
     }
 
+    /// Removes a fetched or added subtitle track for good: its file is deleted and the stream
+    /// loads again where it stands without it, so the WebVTT rendition an AirPlay receiver
+    /// renders drops it too. Removing the selected track turns subtitles off; removing another
+    /// keeps the current pick, reselected by name and language after the load. Embedded tracks
+    /// are part of the stream and cannot be removed.
+    func removeExternalSubtitle(_ id: Int32) {
+        guard !stopped, let engine,
+            subtitleTracks.contains(where: { $0.id == id && $0.isExternal })
+        else { return }
+        // External track numbers are the engine's base plus registration order, which is the
+        // order they are declared in the load options, so the track's place among the external
+        // tracks is its place in `externalSubtitles`.
+        let externals = subtitleTracks.filter(\.isExternal).sorted { $0.id < $1.id }
+        guard externals.count == externalSubtitles.count,
+            let index = externals.firstIndex(where: { $0.id == id })
+        else { return }
+        let wasSelected = selectedSubtitle == id
+        let wasSyncTarget = index == externalSubtitles.count - 1
+        let removed = externalSubtitles.remove(at: index)
+        downloadedSubtitles.removeAll { $0 == removed.url }
+        try? FileManager.default.removeItem(at: removed.url)
+        if wasSyncTarget, autoSyncPending {
+            autoSyncPending = false
+            engine.clearSecondarySubtitle()
+        }
+        if wasSelected {
+            picks.subtitles = .off
+            engine.clearSubtitle()
+            activeSubtitleCues = []
+            selectedSubtitle = -1
+        }
+        // Show the removal at once. External tracks after the removed one are renumbered by
+        // the reload, so their numbers here shift down to match what the engine will report.
+        subtitleTracks = subtitleTracks.compactMap { other in
+            guard other.id != id else { return nil }
+            guard other.isExternal, other.id > id else { return other }
+            return PlaybackTrack(id: other.id - 1, name: other.name, isExternal: true)
+        }
+        if !wasSelected, selectedSubtitle > id,
+            subtitleTracks.contains(where: { $0.id == selectedSubtitle - 1 && $0.isExternal })
+        {
+            selectedSubtitle -= 1
+        }
+        if loaded, !isLive {
+            removingExternalSubtitle = true
+            load(at: timeline.elapsed)
+        } else {
+            // Not loaded (or live, where fetched subtitles are not offered): the track is
+            // already out of the load options, so it stays gone from the next load on.
+            updateNativeSubtitleRendering()
+        }
+    }
+
     func setSpeed(_ value: Float) {
         guard PlaybackSpeed.values.contains(value), !stopped else { return }
         speed = value
@@ -966,8 +1023,10 @@ final class AetherPlaybackController {
             update(\.audioTracks, to: engine.audioTracks.compactMap(Self.track))
             update(\.selectedAudio, to: Self.trackID(engine.activeAudioTrackIndex))
         }
-        update(\.subtitleTracks, to: engine.subtitleTracks.compactMap(Self.track))
-        update(\.selectedSubtitle, to: Self.trackID(engine.activeSubtitleTrackIndex))
+        if !removingExternalSubtitle {
+            update(\.subtitleTracks, to: engine.subtitleTracks.compactMap(Self.track))
+            update(\.selectedSubtitle, to: Self.trackID(engine.activeSubtitleTrackIndex))
+        }
         update(
             \.chapters,
             to: engine.mediaChapters.map {
@@ -1007,7 +1066,7 @@ final class AetherPlaybackController {
 
     private static func track(_ value: TrackInfo) -> PlaybackTrack? {
         guard let id = Int32(exactly: value.id) else { return nil }
-        return PlaybackTrack(id: id, name: value.name)
+        return PlaybackTrack(id: id, name: value.name, isExternal: value.isExternal)
     }
 
     private static func pick(_ track: TrackInfo) -> PlaybackPicks.Track {

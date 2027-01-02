@@ -20,6 +20,7 @@ struct BuiltInPlayerView: View {
     let closePlayer: (NextEpisodeNote?) -> Void
     let choosePlayer: (VideoPlayer) -> Void
     @State var showingSubDL = false
+    @State var showingSubtitles = false
     @State var choosingSubtitleFile = false
     @State var controller: AetherPlaybackController
     @State var controlsVisible = true
@@ -101,6 +102,14 @@ struct BuiltInPlayerView: View {
             .task(id: introLookupID) { await loadIntro() }
             .task(id: controller.isBuffering && !controller.hasEnded) { await noteWaiting() }
             .modifier(AppActivity(changed: appActivityChanged))
+            .sheet(isPresented: $showingSubtitles) {
+                SubtitleListView(
+                    controller: controller,
+                    canFetchSubtitles: request.subtitleMedia != nil && !request.isLive,
+                    hasSubtitleKey: request.canSearchSubtitles,
+                    fetchSubtitles: { showingSubDL = true },
+                    addSubtitleFile: { choosingSubtitleFile = true })
+            }
             .sheet(isPresented: $showingSubDL) {
                 if let media = request.subtitleMedia {
                     SubDLSearchView(media: media, videoID: request.subtitleVideoID) { url, result in
