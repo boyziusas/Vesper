@@ -47,7 +47,9 @@ public actor OpenSubtitlesClient {
             else { return nil }
             let lang = (row["lang"] as? String ?? "").lowercased()
             guard lang.hasPrefix(wanted) else { return nil }
-            let name = row["id"] as? String ?? "OpenSubtitles"
+            // The row id is a bare number ("14276462"); the track must read as a language.
+            let languageName = Locale.current.localizedString(forLanguageCode: lang) ?? lang
+            let name = "\(languageName.prefix(1).uppercased() + languageName.dropFirst()) (OpenSubtitles v3)"
             return SubDLSubtitle(
                 id: raw, name: name, language: lang, url: url, season: season, episode: episode)
         }

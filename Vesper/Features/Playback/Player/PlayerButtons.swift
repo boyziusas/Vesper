@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 import VesperCore
 
@@ -52,7 +53,8 @@ struct PlayerTransportButtons: View {
                 .frame(width: 64, height: 64).contentShape(Circle())
         }
         .buttonStyle(.plain).glassEffect(.clear.interactive(), in: .circle)
-        .disabled(!controller.isSeekable).opacity(controller.isSeekable ? 1 : 0.35)
+        .disabled(!controller.isSeekable && controller.isLive)
+        .opacity(controller.isSeekable || !controller.isLive ? 1 : 0.35)
         .accessibilityLabel(title).playbackControl()
     }
 }
@@ -73,6 +75,9 @@ struct PlayerScreenButtons: View {
                     .contentTransition(.symbolEffect(.replace))
             }
             .buttonStyle(.plain).accessibilityLabel(controller.fillsScreen ? "Fit Video" : "Fill Screen")
+            AirPlayRoutePicker(pressed: pressed)
+                .frame(width: 55, height: 44)
+                .accessibilityLabel("AirPlay")
             if NativePictureInPicture.isSupported {
                 let isAvailable = controller.externalScreen == nil
                 Button {
@@ -121,6 +126,35 @@ struct WindowControlsClearance: ViewModifier {
             content.containerCornerOffset(.leading, sizeToFit: true)
         } else {
             content
+        }
+    }
+}
+
+/// The system AirPlay route picker, sized and tinted like the buttons beside it in the pill.
+/// Tapping it opens the route list; video devices (Apple TV, AirPlay TVs) come first.
+private struct AirPlayRoutePicker: UIViewRepresentable {
+    let pressed: () -> Void
+
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = true
+        picker.tintColor = .white
+        picker.activeTintColor = .white
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIView(_ picker: AVRoutePickerView, context: Context) {
+        context.coordinator.pressed = pressed
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(pressed: pressed) }
+
+    final class Coordinator: NSObject, AVRoutePickerViewDelegate {
+        var pressed: () -> Void
+        init(pressed: @escaping () -> Void) { self.pressed = pressed }
+        func routePickerViewWillBeginPresentingRoutes(_ routePickerView: AVRoutePickerView) {
+            pressed()
         }
     }
 }

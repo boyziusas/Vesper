@@ -13,6 +13,9 @@ struct PlaybackRequest: Identifiable {
     var subtitleMedia: MediaItem? = nil
     var subtitleVideoID: String? = nil
     var resumeSeconds: Double = 0
+    /// The title's runtime, when known before playback. Stands in for the duration until the
+    /// engine reports one, which over AirPlay on a first play it may never do.
+    var expectedDurationSeconds: Double = 0
     /// Gets the video's link afresh when it failed, as a link that expired or a stream that broke
     /// never opens again. Without one, such as for a download, the same link is opened.
     var reopen: (@MainActor () async throws -> URL)? = nil

@@ -177,6 +177,7 @@ extension StreamPickerView {
             isLive: media.behaviorHints?.isLive == true || media.type == "tv",
             subtitleMedia: media, subtitleVideoID: video.id,
             resumeSeconds: store.watchProgress.resumePosition(for: media, videoID: video.id),
+            expectedDurationSeconds: Double(video.episode?.runtimeMinutes ?? details?.runtimeMinutes ?? 0) * 60,
             onProgress: { [store, media, video] update in
                 store.recordPlayback(media: media, video: video, update: update)
                 store.noteSource(option, for: media, videoID: video.id, finished: update.isComplete)

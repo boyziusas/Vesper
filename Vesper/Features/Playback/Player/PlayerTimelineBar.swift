@@ -26,7 +26,7 @@ struct PlayerTimelineBar: View {
             Text(
                 controller.timeline.duration > 0
                     ? "−" + timeLabel(max(0, controller.timeline.duration - displayedElapsed))
-                    : controller.isBuffering ? "−−:−−" : "LIVE"
+                    : controller.isLive ? "LIVE" : "−−:−−"
             )
             .fixedSize().accessibilityHidden(true)
         }

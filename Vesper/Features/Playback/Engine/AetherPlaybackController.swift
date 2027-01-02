@@ -55,7 +55,7 @@ final class AetherPlaybackController {
     @ObservationIgnored private var startPosition: Double
     /// The picture's view, kept so a failed stream can be opened again in it.
     @ObservationIgnored private weak var surface: AetherPlayerView?
-    @ObservationIgnored private let isLive: Bool
+    @ObservationIgnored let isLive: Bool
     @ObservationIgnored private let mediaInfo: PlaybackMediaInfo?
     /// The movie or show, to keep what is picked here for its next episode.
     @ObservationIgnored private let media: MediaItem?
@@ -121,7 +121,7 @@ final class AetherPlaybackController {
     @ObservationIgnored private var spaceWatch: Task<Void, Never>?
 
     init(
-        url: URL, resumeSeconds: Double = 0, isLive: Bool = false,
+        url: URL, resumeSeconds: Double = 0, isLive: Bool = false, expectedDuration: Double = 0,
         mediaInfo: PlaybackMediaInfo? = nil, media: MediaItem? = nil,
         reopen: (@MainActor () async throws -> URL)? = nil,
         onProgress: (@MainActor (PlaybackProgressUpdate) -> Void)? = nil,
@@ -140,6 +140,13 @@ final class AetherPlaybackController {
         self.onProgress = onProgress
         self.onScrobble = onScrobble
         self.restorePresentation = restorePresentation
+        // Over AirPlay the engine may never report a duration on the first play, which made the
+        // timeline read LIVE with seek disabled. The title's runtime stands in until it does.
+        if !isLive, expectedDuration > 0 {
+            knownDuration = expectedDuration
+            timeline = PlaybackTimeline(elapsed: startPosition, duration: knownDuration, isSeekable: true)
+            isSeekable = true
+        }
     }
 
     isolated deinit {
@@ -476,8 +483,23 @@ final class AetherPlaybackController {
     }
 
     func skip(seconds: Double) {
-        guard let target = timeline.skipTarget(seconds: seconds) else { return }
-        seek(fraction: target / timeline.duration)
+        if let target = timeline.skipTarget(seconds: seconds) {
+            seek(fraction: target / timeline.duration)
+            return
+        }
+        // No duration known yet (first play over AirPlay): ±10 needs none, seek by seconds.
+        guard !isLive, let engine, !stopped, error == nil else { return }
+        let target = max(0, timeline.elapsed + seconds)
+        guard loaded, recoveryTask == nil, !engine.needsForegroundVideoRestore else {
+            pendingSeek = target
+            return
+        }
+        seekTask?.cancel()
+        seekTask = Task { [weak self] in
+            await engine.seek(to: target)
+            guard !Task.isCancelled else { return }
+            self?.synchronize()
+        }
     }
 
     func selectAudio(_ id: Int32) {
